@@ -1,58 +1,108 @@
-//! Global mouse hook (listen-only). Implemented in E0-T03.
+//! Global mouse hook (listen-only) + gesture state machine. E0-T03, E0-T04.
+//!
+//! Emits gesture events to the UI thread via channel. Never consumes input:
+//! rdev `listen` callback returns unit, so events always pass through.
 
-use rdev::{listen, Button, Event, EventType};
-use std::thread::{self, JoinHandle};
+use rdev::{listen, Button, Event, EventType, Key};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Middle button sesuai spec E0-T03 (tombol tengah).
 const MIDDLE_BUTTON: Button = Button::Middle;
+const TRIGGER_HOLD: Duration = Duration::from_millis(150);
 
-/// Gesture events yang diemit hook.
+/// Events consumed by the overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum GestureEvent {
-    Press,
-    Release { hold: Duration },
+pub enum HookEvent {
+    /// Hold threshold reached: show wheel at cursor position.
+    ShowWheel { x: f64, y: f64 },
+    /// Middle button released while wheel visible: confirm gesture.
+    Confirm,
+    /// Esc pressed while wheel visible: cancel gesture.
+    Cancel,
 }
 
-/// Melacak tekan-tahan untuk mengukur durasi hold.
+/// Tracks press/hold/release and cursor position.
 #[derive(Debug, Default)]
-pub struct HoldTracker {
+pub struct HoldTrack {
     pressed_at: Option<Instant>,
+    cursor: (f64, f64),
+    shown: bool,
 }
 
-impl HoldTracker {
-    pub fn on_press(&mut self) {
-        self.pressed_at = Some(Instant::now());
+impl HoldTrack {
+    pub fn set_cursor(&mut self, x: f64, y: f64) {
+        self.cursor = (x, y);
     }
 
-    /// Durasi hold bila ada press yang belum dilepas.
+    /// Returns hold duration if a press was tracked.
     pub fn on_release(&mut self) -> Option<Duration> {
         self.pressed_at.take().map(|t| t.elapsed())
     }
 }
 
-/// Threshold trigger hold (PRD F1: 150ms).
+/// True when hold duration meets the trigger threshold (PRD F1: 150ms).
 pub fn meets_trigger_threshold(hold: Duration, threshold: Duration) -> bool {
     hold >= threshold
 }
 
-/// Spawn thread hook listen-only. Event tidak pernah di-consume
-/// (selalu diteruskan ke sistem) agar middle-click normal tetap jalan.
-pub fn spawn_hook(mut on_event: impl FnMut(GestureEvent) + Send + 'static) -> JoinHandle<()> {
-    thread::spawn(move || {
-        let mut tracker = HoldTracker::default();
-        let result = listen(move |event: Event| match event.event_type {
-            EventType::ButtonPress(MIDDLE_BUTTON) => {
-                tracker.on_press();
-                on_event(GestureEvent::Press);
-            }
-            EventType::ButtonRelease(MIDDLE_BUTTON) => {
-                if let Some(hold) = tracker.on_release() {
-                    on_event(GestureEvent::Release { hold });
+/// Spawns listen-only hook thread. Sends gesture events to `tx`.
+pub fn spawn_hook(tx: Sender<HookEvent>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let state = Arc::new(Mutex::new(HoldTrack::default()));
+
+        let result = {
+            let state = Arc::clone(&state);
+            let tx = tx.clone();
+            listen(move |event: Event| match event.event_type {
+                EventType::MouseMove { x, y } => {
+                    if let Ok(mut t) = state.lock() {
+                        t.set_cursor(x, y);
+                    }
                 }
-            }
-            _ => {}
-        });
+                EventType::ButtonPress(MIDDLE_BUTTON) => {
+                    if let Ok(mut t) = state.lock() {
+                        t.pressed_at = Some(Instant::now());
+                    }
+                    // Timer: emit ShowWheel if hold still active after threshold.
+                    let state = Arc::clone(&state);
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(TRIGGER_HOLD);
+                        if let Ok(mut t) = state.lock() {
+                            if t.pressed_at.is_some() && !t.shown {
+                                t.shown = true;
+                                let (x, y) = t.cursor;
+                                let _ = tx.send(HookEvent::ShowWheel { x, y });
+                            }
+                        }
+                    });
+                }
+                EventType::ButtonRelease(MIDDLE_BUTTON) => {
+                    if let Ok(mut t) = state.lock() {
+                        if let Some(hold) = t.on_release() {
+                            if t.shown && meets_trigger_threshold(hold, TRIGGER_HOLD) {
+                                t.shown = false;
+                                let _ = tx.send(HookEvent::Confirm);
+                            } else {
+                                t.shown = false;
+                            }
+                        }
+                    }
+                }
+                EventType::KeyPress(Key::Escape) => {
+                    if let Ok(mut t) = state.lock() {
+                        if t.shown {
+                            t.shown = false;
+                            t.pressed_at = None;
+                            let _ = tx.send(HookEvent::Cancel);
+                        }
+                    }
+                }
+                _ => {}
+            })
+        };
+
         if let Err(e) = result {
             eprintln!("hook error: {e:?}");
         }
@@ -62,18 +112,17 @@ pub fn spawn_hook(mut on_event: impl FnMut(GestureEvent) + Send + 'static) -> Jo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn release_without_press_returns_none() {
-        let mut t = HoldTracker::default();
+        let mut t = HoldTrack::default();
         assert!(t.on_release().is_none());
     }
 
     #[test]
     fn press_then_release_measures_hold() {
-        let mut t = HoldTracker::default();
-        t.on_press();
+        let mut t = HoldTrack::default();
+        t.pressed_at = Some(Instant::now());
         std::thread::sleep(Duration::from_millis(5));
         let hold = t.on_release();
         assert!(hold.is_some());
@@ -82,8 +131,8 @@ mod tests {
 
     #[test]
     fn second_release_after_one_press_returns_none() {
-        let mut t = HoldTracker::default();
-        t.on_press();
+        let mut t = HoldTrack::default();
+        t.pressed_at = Some(Instant::now());
         let _ = t.on_release();
         assert!(t.on_release().is_none());
     }
@@ -99,5 +148,12 @@ mod tests {
             Duration::from_millis(150),
             threshold
         ));
+    }
+
+    #[test]
+    fn cursor_tracked() {
+        let mut t = HoldTrack::default();
+        t.set_cursor(100.0, 200.0);
+        assert_eq!(t.cursor, (100.0, 200.0));
     }
 }

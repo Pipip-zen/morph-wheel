@@ -7,6 +7,10 @@ mod input_hook;
 mod overlay;
 mod wheel;
 
+use std::sync::mpsc::channel;
+
 fn main() -> eframe::Result {
-    overlay::run()
+    let (tx, rx) = channel();
+    input_hook::spawn_hook(tx);
+    overlay::run(rx)
 }
