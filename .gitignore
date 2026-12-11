@@ -1,0 +1,19 @@
+# Rust
+/target
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Project internal docs (bukan bagian repo publik)
+AGENTS.md
+TASK.md
+PRD.md
+
+# Local env / secrets
+.env
