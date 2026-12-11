@@ -3,10 +3,18 @@
 //! The window stays "visible" to the OS at all times (so the egui update loop
 //! keeps running and hook events keep being drained), but it is parked
 //! off-screen while idle and only moved over the cursor while the wheel is up.
+//!
+//! Confirm spawns a background conversion job; its status is streamed back
+//! through a channel and shown as an in-hub progress / toast message.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eframe::egui;
-use std::sync::mpsc::Receiver;
 
+use crate::converter::targets::Target;
+use crate::converter::JobStatus;
+use crate::feedback::Toast;
 use crate::input_hook::HookEvent;
 
 const WHEEL_SIZE: f32 = 600.0;
@@ -15,22 +23,40 @@ const PARKED: egui::Pos2 = egui::pos2(-20000.0, -20000.0);
 
 pub struct OverlayApp {
     rx: Receiver<HookEvent>,
+    status_tx: Sender<JobStatus>,
+    status_rx: Receiver<JobStatus>,
     visible: bool,
+    /// The wheel is currently on screen awaiting a pick.
+    wheel_up: bool,
+    /// A conversion job is in flight; new triggers are rejected.
+    processing: bool,
+    /// Target label of the in-flight job.
+    working_label: Option<&'static str>,
     cursor: (f64, f64),
     center_screen: (f64, f64),
     file_name: Option<String>,
-    targets: Vec<crate::converter::targets::Target>,
+    source_path: Option<PathBuf>,
+    targets: Vec<Target>,
+    toast: Toast,
 }
 
 impl OverlayApp {
     pub fn new(rx: Receiver<HookEvent>) -> Self {
+        let (status_tx, status_rx) = channel();
         Self {
             rx,
+            status_tx,
+            status_rx,
             visible: false,
+            wheel_up: false,
+            processing: false,
+            working_label: None,
             cursor: (0.0, 0.0),
             center_screen: (0.0, 0.0),
             file_name: None,
+            source_path: None,
             targets: Vec::new(),
+            toast: Toast::default(),
         }
     }
 
@@ -39,67 +65,151 @@ impl OverlayApp {
             match event {
                 HookEvent::ShowWheel { x, y } => {
                     eprintln!("event: show ({x:.0},{y:.0})");
+                    // E2-T04: reject a new trigger while a job is in flight.
+                    if self.processing {
+                        self.toast.err("Sedang memproses");
+                        continue;
+                    }
                     self.cursor = (x, y);
+                    self.toast.clear();
+                    self.load_source();
+                    self.position_window(ctx, x, y);
                     self.visible = true;
-                    // Pull the source file name + contextual targets from the clipboard.
-                    self.file_name = match crate::clipboard::read_clipboard_file() {
-                        Ok(path) => {
-                            self.targets = match crate::detect::detect_file(&path) {
-                                Ok(kind) => {
-                                    let targets = crate::converter::targets::targets_for(&kind);
-                                    let labels: Vec<&str> =
-                                        targets.iter().map(|t| t.label).collect();
-                                    eprintln!(
-                                        "detect: {:?} ext={:?} targets={labels:?}",
-                                        kind.category, kind.ext
-                                    );
-                                    targets
-                                }
-                                Err(e) => {
-                                    eprintln!("detect: error ({e})");
-                                    Vec::new()
-                                }
-                            };
-                            eprintln!("clipboard: file = {}", path.display());
-                            path.file_name().map(|n| n.to_string_lossy().into_owned())
-                        }
-                        Err(e) => {
-                            eprintln!("clipboard: none ({e})");
-                            self.targets = Vec::new();
-                            None
-                        }
-                    };
-
-                    // rdev reports physical pixels; egui viewport coords are logical
-                    // and get multiplied by `pixels_per_point` before reaching winit.
-                    let scale = ctx.pixels_per_point();
-                    let half_phys = WHEEL_SIZE * scale / 2.0;
-                    let phys_origin = (
-                        (x - half_phys as f64).max(0.0),
-                        (y - half_phys as f64).max(0.0),
-                    );
-                    // Wheel center in physical screen coords = where the cursor is.
-                    self.center_screen = (
-                        phys_origin.0 + half_phys as f64,
-                        phys_origin.1 + half_phys as f64,
-                    );
-                    let logical_origin = egui::pos2(
-                        (phys_origin.0 / scale as f64) as f32,
-                        (phys_origin.1 / scale as f64) as f32,
-                    );
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(logical_origin));
+                    self.wheel_up = true;
                 }
                 HookEvent::CursorMoved { x, y } => {
                     self.cursor = (x, y);
                 }
-                HookEvent::Confirm | HookEvent::Cancel => {
-                    eprintln!("event: hide");
-                    self.visible = false;
-                    // Park off-screen; window stays visible so the update loop lives.
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(PARKED));
+                HookEvent::Confirm => {
+                    if !self.wheel_up {
+                        return;
+                    }
+                    self.wheel_up = false;
+                    self.confirm(ctx);
+                }
+                HookEvent::Cancel => {
+                    if self.wheel_up || self.toast.active() {
+                        self.wheel_up = false;
+                        if !self.processing {
+                            self.park(ctx);
+                        }
+                    }
+                }
+                HookEvent::Quit => {
+                    eprintln!("event: quit");
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
         }
+    }
+
+    /// Reads the clipboard file and derives its targets.
+    fn load_source(&mut self) {
+        self.file_name = match crate::clipboard::read_clipboard_file() {
+            Ok(path) => {
+                self.targets = match crate::detect::detect_file(&path) {
+                    Ok(kind) => {
+                        let targets = crate::converter::targets::targets_for(&kind);
+                        let labels: Vec<&str> = targets.iter().map(|t| t.label).collect();
+                        eprintln!(
+                            "detect: {:?} ext={:?} targets={labels:?}",
+                            kind.category, kind.ext
+                        );
+                        targets
+                    }
+                    Err(e) => {
+                        eprintln!("detect: error ({e})");
+                        Vec::new()
+                    }
+                };
+                eprintln!("clipboard: file = {}", path.display());
+                self.source_path = Some(path.clone());
+                path.file_name().map(|n| n.to_string_lossy().into_owned())
+            }
+            Err(e) => {
+                eprintln!("clipboard: none ({e})");
+                self.targets = Vec::new();
+                self.source_path = None;
+                None
+            }
+        };
+    }
+
+    /// Positions the window centered on the cursor (rdev physical → logical).
+    fn position_window(&mut self, ctx: &egui::Context, x: f64, y: f64) {
+        let scale = ctx.pixels_per_point();
+        let half_phys = WHEEL_SIZE * scale / 2.0;
+        let phys_origin = (
+            (x - half_phys as f64).max(0.0),
+            (y - half_phys as f64).max(0.0),
+        );
+        self.center_screen = (
+            phys_origin.0 + half_phys as f64,
+            phys_origin.1 + half_phys as f64,
+        );
+        let logical_origin = egui::pos2(
+            (phys_origin.0 / scale as f64) as f32,
+            (phys_origin.1 / scale as f64) as f32,
+        );
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(logical_origin));
+    }
+
+    /// Resolves the picked target and starts a background job.
+    fn confirm(&mut self, ctx: &egui::Context) {
+        // Compute the active slice at release position.
+        let radius_inner = WHEEL_SIZE * 0.42 * 0.45;
+        let active = active_slice(
+            self.center_screen,
+            self.cursor,
+            radius_inner as f64,
+            self.targets.len(),
+        );
+
+        let (Some(target), Some(source)) = (
+            active.and_then(|i| self.targets.get(i as usize).copied()),
+            self.source_path.clone(),
+        ) else {
+            self.park(ctx);
+            return;
+        };
+
+        eprintln!("confirm: {} -> {}", source.display(), target.label);
+        self.processing = true;
+        self.working_label = Some(target.label);
+        let status = self.status_tx.clone();
+        std::thread::spawn(move || {
+            crate::converter::run_job(source, target, status);
+        });
+        // Keep the window at the cursor to show progress / toast.
+    }
+
+    fn drain_status(&mut self) {
+        while let Ok(status) = self.status_rx.try_recv() {
+            match status {
+                JobStatus::Started { target } => {
+                    self.processing = true;
+                    self.working_label = Some(target);
+                }
+                JobStatus::Done { target, path } => {
+                    eprintln!("done: {} -> {}", target, path.display());
+                    self.processing = false;
+                    self.working_label = None;
+                    self.toast.ok(format!("{target} selesai"));
+                    crate::feedback::reveal(&path);
+                }
+                JobStatus::Error { target, message } => {
+                    eprintln!("error: {target}: {message}");
+                    self.processing = false;
+                    self.working_label = None;
+                    self.toast.err(message);
+                }
+            }
+        }
+    }
+
+    fn park(&mut self, ctx: &egui::Context) {
+        self.visible = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(PARKED));
     }
 }
 
@@ -111,6 +221,7 @@ impl eframe::App for OverlayApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
+        self.drain_status();
 
         // Keep idle repaint slow but responsive to new events.
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
@@ -127,8 +238,36 @@ impl eframe::App for OverlayApp {
                 let radius_outer = screen.width().min(screen.height()) * 0.42;
                 let radius_inner = radius_outer * 0.45;
 
-                // No backdrop layer (user preference): the wheel surface is transparent
-                // and only the slices + hub are drawn.
+                // In-flight conversion: show progress in the hub.
+                if self.processing {
+                    let label = self.working_label.unwrap_or("");
+                    ui.painter().text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        format!("Mengonversi ke {label}…"),
+                        egui::FontId::proportional(16.0),
+                        crate::wheel::render::CENTER_TEXT,
+                    );
+                    if let Some(name) = self.file_name.as_deref() {
+                        crate::wheel::render::render_source_name(ui.painter(), screen, name);
+                    }
+                    return;
+                }
+
+                // Transient success / error toast.
+                if self.toast.active() {
+                    self.toast.render(ui.painter(), screen);
+                    if let Some(name) = self.file_name.as_deref() {
+                        crate::wheel::render::render_source_name(ui.painter(), screen, name);
+                    }
+                    return;
+                }
+
+                // Toast expired and nothing else to show → park.
+                if !self.wheel_up {
+                    self.park(ctx);
+                    return;
+                }
 
                 if self.targets.is_empty() {
                     // Unknown / unsupported source: no wheel, just a message.
@@ -146,7 +285,6 @@ impl eframe::App for OverlayApp {
                 }
 
                 let count = self.targets.len();
-                // Active slice from cursor direction relative to wheel center.
                 let active =
                     active_slice(self.center_screen, self.cursor, radius_inner as f64, count);
 
@@ -158,7 +296,6 @@ impl eframe::App for OverlayApp {
                     &self.targets,
                     active,
                 );
-
                 crate::wheel::render::render_icons(
                     ui.painter(),
                     center,
@@ -166,7 +303,6 @@ impl eframe::App for OverlayApp {
                     radius_inner,
                     &self.targets,
                 );
-
                 crate::wheel::render::render_center_text(
                     ui.painter(),
                     center,

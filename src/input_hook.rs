@@ -22,6 +22,8 @@ pub enum HookEvent {
     Cancel,
     /// Global cursor moved while wheel visible; screen coords.
     CursorMoved { x: f64, y: f64 },
+    /// Kill-switch: Ctrl+Alt+Q pressed; request app shutdown.
+    Quit,
 }
 
 /// Tracks press/hold/release and cursor position.
@@ -30,6 +32,8 @@ pub struct HoldTrack {
     pressed_at: Option<Instant>,
     cursor: (f64, f64),
     shown: bool,
+    ctrl: bool,
+    alt: bool,
 }
 
 impl HoldTrack {
@@ -101,6 +105,33 @@ pub fn spawn_hook(tx: Sender<HookEvent>) -> std::thread::JoinHandle<()> {
                             t.shown = false;
                             t.pressed_at = None;
                             let _ = tx.send(HookEvent::Cancel);
+                        }
+                    }
+                }
+                EventType::KeyPress(Key::ControlLeft | Key::ControlRight) => {
+                    if let Ok(mut t) = state.lock() {
+                        t.ctrl = true;
+                    }
+                }
+                EventType::KeyRelease(Key::ControlLeft | Key::ControlRight) => {
+                    if let Ok(mut t) = state.lock() {
+                        t.ctrl = false;
+                    }
+                }
+                EventType::KeyPress(Key::Alt | Key::AltGr) => {
+                    if let Ok(mut t) = state.lock() {
+                        t.alt = true;
+                    }
+                }
+                EventType::KeyRelease(Key::Alt | Key::AltGr) => {
+                    if let Ok(mut t) = state.lock() {
+                        t.alt = false;
+                    }
+                }
+                EventType::KeyPress(Key::KeyQ) => {
+                    if let Ok(t) = state.lock() {
+                        if t.ctrl && t.alt {
+                            let _ = tx.send(HookEvent::Quit);
                         }
                     }
                 }
