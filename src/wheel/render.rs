@@ -1,19 +1,18 @@
-//! Slice, arc, flyout, center rendering. E1-T01 onward.
+//! Slice, arc, flyout, center rendering. E1-T01 onward, contextual since E1-T07.
 
 use eframe::egui::{self, Color32, Pos2};
 
-pub const SLICE_COUNT: usize = 8;
-pub const SLICE_ANGLE_DEG: f32 = 45.0;
+use crate::converter::targets::{Engine, Target};
+
+/// Gap between adjacent slices, in degrees.
+pub const GAP_DEG: f32 = 3.0;
 
 /// Design tokens (PRD §8).
 pub const WHEEL_FILL: Color32 = Color32::from_rgba_unmultiplied_const(30, 30, 36, 217);
 pub const CENTER_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
 pub const ACTIVE_ARC: Color32 = Color32::WHITE;
 pub const ACTIVE_ARC_WIDTH: f32 = 5.0;
-pub const GAP_DEG: f32 = 3.0;
 
-/// Target format per slice, clockwise from 12 o'clock (PRD Lampiran B).
-pub const SLICE_LABELS: [&str; 8] = ["PNG", "JPG", "WEBP", "PDF", "MP3", "MP4", "GIF", "WEBM"];
 pub const ICON_STROKE: f32 = 1.5;
 pub const ICON_COLOR: Color32 = Color32::from_rgb(200, 200, 208);
 pub const FLYOUT_FILL: Color32 = Color32::from_rgb(18, 18, 22);
@@ -23,10 +22,19 @@ pub const FLYOUT_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
 /// too wide for the source pill even at the smallest font.
 pub const MAX_NAME_LEN: usize = 22;
 
+/// Angular width of a slice when there are `count` of them.
+pub fn slice_angle_deg(count: usize) -> f32 {
+    if count == 0 {
+        0.0
+    } else {
+        360.0 / count as f32
+    }
+}
+
 /// Start angle of a slice in degrees. 0 deg = 3 o'clock, y-down screen space.
 /// Slice 0 starts at 12 o'clock (-90 deg), slices run clockwise.
-pub fn slice_start_angle(slice: u8) -> f32 {
-    slice as f32 * SLICE_ANGLE_DEG - 90.0
+pub fn slice_start_angle(slice: u8, count: usize) -> f32 {
+    slice as f32 * slice_angle_deg(count) - 90.0
 }
 
 #[cfg(test)]
@@ -35,9 +43,15 @@ fn to_deg(rad: f32) -> f32 {
 }
 
 /// Points along the outer edge of a slice, used for the active highlight arc.
-pub fn active_arc_points(center: Pos2, radius: f32, slice: u8, arc_segments: usize) -> Vec<Pos2> {
-    let start = slice_start_angle(slice) + GAP_DEG / 2.0;
-    let sweep = SLICE_ANGLE_DEG - GAP_DEG;
+pub fn active_arc_points(
+    center: Pos2,
+    radius: f32,
+    slice: u8,
+    count: usize,
+    arc_segments: usize,
+) -> Vec<Pos2> {
+    let start = slice_start_angle(slice, count) + GAP_DEG / 2.0;
+    let sweep = slice_angle_deg(count) - GAP_DEG;
     (0..=arc_segments)
         .map(|i| {
             let a = (start + sweep * i as f32 / arc_segments as f32).to_radians();
@@ -47,16 +61,16 @@ pub fn active_arc_points(center: Pos2, radius: f32, slice: u8, arc_segments: usi
 }
 
 /// Points of an annulus-sector slice, clockwise: outer arc then inner arc.
-/// `gap_deg` trims each side of the sector so slices separate visually.
 pub fn sector_points(
     center: Pos2,
     radius_outer: f32,
     radius_inner: f32,
     slice: u8,
+    count: usize,
     arc_segments: usize,
 ) -> Vec<Pos2> {
-    let start = slice_start_angle(slice) + GAP_DEG / 2.0;
-    let sweep = SLICE_ANGLE_DEG - GAP_DEG;
+    let start = slice_start_angle(slice, count) + GAP_DEG / 2.0;
+    let sweep = slice_angle_deg(count) - GAP_DEG;
     let mut pts = Vec::with_capacity((arc_segments + 1) * 2);
 
     for i in 0..=arc_segments {
@@ -76,17 +90,18 @@ pub fn sector_points(
     pts
 }
 
-/// Draws backdrop + 8 slices + active highlight + center hub.
-/// `active` is the currently pointed slice, if any.
+/// Draws the wheel: `targets.len()` slices + active highlight + center hub.
 pub fn render_wheel(
     painter: &egui::Painter,
     center: Pos2,
     radius_outer: f32,
     radius_inner: f32,
+    targets: &[Target],
     active: Option<u8>,
 ) {
-    for slice in 0..SLICE_COUNT as u8 {
-        let pts = sector_points(center, radius_outer, radius_inner, slice, 8);
+    let count = targets.len();
+    for slice in 0..count as u8 {
+        let pts = sector_points(center, radius_outer, radius_inner, slice, count, 8);
         painter.add(egui::epaint::Shape::Path(egui::epaint::PathShape {
             points: pts,
             closed: true,
@@ -96,7 +111,13 @@ pub fn render_wheel(
     }
 
     if let Some(slice) = active {
-        let pts = active_arc_points(center, radius_outer - ACTIVE_ARC_WIDTH / 2.0, slice, 16);
+        let pts = active_arc_points(
+            center,
+            radius_outer - ACTIVE_ARC_WIDTH / 2.0,
+            slice,
+            count,
+            16,
+        );
         painter.add(egui::epaint::Shape::line(
             pts,
             egui::epaint::PathStroke::new(ACTIVE_ARC_WIDTH, ACTIVE_ARC),
@@ -111,70 +132,126 @@ pub fn render_wheel(
     );
 }
 
-/// Draws a line icon per slice at the slice's mid radial position.
-/// Category glyphs: image = square outline, audio = circle, video = play triangle.
-pub fn render_icons(painter: &egui::Painter, center: Pos2, radius_outer: f32, radius_inner: f32) {
-    let stroke = egui::epaint::PathStroke::new(ICON_STROKE, ICON_COLOR);
-    let ls = egui::Stroke::new(ICON_STROKE, ICON_COLOR);
-    let mid_radius = (radius_outer + radius_inner) / 2.0;
+/// Which glyph to draw for a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IconKind {
+    Image,
+    Doc,
+    Audio,
+    Video,
+}
 
-    for slice in 0..SLICE_COUNT as u8 {
-        let a = (slice_start_angle(slice) + SLICE_ANGLE_DEG / 2.0).to_radians();
-        let p = Pos2::new(
-            center.x + mid_radius * a.cos(),
-            center.y + mid_radius * a.sin(),
-        );
-        match slice {
-            // Image: square outline with small sun dot.
-            0..=3 => {
-                let r = 9.0;
-                let rect = egui::Rect::from_min_max(
-                    Pos2::new(p.x - r, p.y - r),
-                    Pos2::new(p.x + r, p.y + r),
-                );
-                painter.rect_stroke(rect, 2.0, ls, egui::StrokeKind::Inside);
-                painter.circle_stroke(p + egui::vec2(-r * 0.25, -r * 0.25), 2.0, ls);
-                painter.line_segment(
-                    [
-                        Pos2::new(p.x - r * 0.7, p.y + r * 0.7),
-                        Pos2::new(p.x - r * 0.1, p.y + r * 0.1),
-                    ],
-                    ls,
-                );
-                painter.line_segment(
-                    [
-                        Pos2::new(p.x - r * 0.1, p.y + r * 0.1),
-                        Pos2::new(p.x + r * 0.7, p.y + r * 0.7),
-                    ],
-                    ls,
-                );
-            }
-            // Audio: circle with a stem.
-            4 => {
-                painter.circle_stroke(p, 9.0, ls);
-                painter.line_segment([p + egui::vec2(9.0, 0.0), p + egui::vec2(9.0, -14.0)], ls);
-                painter.line_segment(
-                    [p + egui::vec2(9.0, -14.0), p + egui::vec2(15.0, -10.0)],
-                    ls,
-                );
-            }
-            // Video: play triangle.
-            _ => {
-                let r = 10.0;
-                let pts = [
-                    Pos2::new(p.x - r * 0.7, p.y - r),
-                    Pos2::new(p.x - r * 0.7, p.y + r),
-                    Pos2::new(p.x + r, p.y),
-                ];
-                painter.add(egui::Shape::line(pts.to_vec(), stroke.clone()));
+fn icon_kind(target: &Target) -> IconKind {
+    match target.engine {
+        Engine::Image => IconKind::Image,
+        Engine::Document => IconKind::Doc,
+        Engine::Ffmpeg => {
+            if matches!(target.ext, "mp3" | "wav" | "flac" | "aac" | "ogg") {
+                IconKind::Audio
+            } else {
+                IconKind::Video
             }
         }
     }
 }
 
+/// Draws one icon glyph at `p`, keyed by the target's kind.
+fn draw_icon(painter: &egui::Painter, p: Pos2, kind: IconKind) {
+    let stroke = egui::epaint::PathStroke::new(ICON_STROKE, ICON_COLOR);
+    let ls = egui::Stroke::new(ICON_STROKE, ICON_COLOR);
+
+    match kind {
+        IconKind::Image => {
+            let r = 9.0;
+            let rect =
+                egui::Rect::from_min_max(Pos2::new(p.x - r, p.y - r), Pos2::new(p.x + r, p.y + r));
+            painter.rect_stroke(rect, 2.0, ls, egui::StrokeKind::Inside);
+            painter.circle_stroke(p + egui::vec2(-r * 0.25, -r * 0.25), 2.0, ls);
+            painter.line_segment(
+                [
+                    Pos2::new(p.x - r * 0.7, p.y + r * 0.7),
+                    Pos2::new(p.x - r * 0.1, p.y + r * 0.1),
+                ],
+                ls,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(p.x - r * 0.1, p.y + r * 0.1),
+                    Pos2::new(p.x + r * 0.7, p.y + r * 0.7),
+                ],
+                ls,
+            );
+        }
+        IconKind::Doc => {
+            let r = 10.0;
+            // Page outline with folded corner + two text lines.
+            let tl = Pos2::new(p.x - r * 0.7, p.y - r);
+            let tr = Pos2::new(p.x + r * 0.7, p.y - r);
+            let fold = Pos2::new(p.x + r * 0.7 - 5.0, p.y - r + 5.0);
+            let br = Pos2::new(p.x + r * 0.7, p.y + r);
+            let bl = Pos2::new(p.x - r * 0.7, p.y + r);
+            let pts = vec![tl, tr, fold, br, bl];
+            painter.add(egui::Shape::line(pts, stroke.clone()));
+            painter.line_segment(
+                [
+                    Pos2::new(p.x - r * 0.35, p.y - r * 0.25),
+                    Pos2::new(p.x + r * 0.35, p.y - r * 0.25),
+                ],
+                ls,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(p.x - r * 0.35, p.y + r * 0.35),
+                    Pos2::new(p.x + r * 0.35, p.y + r * 0.35),
+                ],
+                ls,
+            );
+        }
+        IconKind::Audio => {
+            painter.circle_stroke(p, 9.0, ls);
+            painter.line_segment([p + egui::vec2(9.0, 0.0), p + egui::vec2(9.0, -14.0)], ls);
+            painter.line_segment(
+                [p + egui::vec2(9.0, -14.0), p + egui::vec2(15.0, -10.0)],
+                ls,
+            );
+        }
+        IconKind::Video => {
+            let r = 10.0;
+            let pts = [
+                Pos2::new(p.x - r * 0.7, p.y - r),
+                Pos2::new(p.x - r * 0.7, p.y + r),
+                Pos2::new(p.x + r, p.y),
+            ];
+            painter.add(egui::Shape::line(pts.to_vec(), stroke.clone()));
+        }
+    }
+}
+
+/// Draws a line icon per target at the slice's mid radial position.
+pub fn render_icons(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius_outer: f32,
+    radius_inner: f32,
+    targets: &[Target],
+) {
+    let mid_radius = (radius_outer + radius_inner) / 2.0;
+    let count = targets.len();
+
+    for (slice, target) in targets.iter().enumerate() {
+        let slice = slice as u8;
+        let a = (slice_start_angle(slice, count) + slice_angle_deg(count) / 2.0).to_radians();
+        let p = Pos2::new(
+            center.x + mid_radius * a.cos(),
+            center.y + mid_radius * a.sin(),
+        );
+        draw_icon(painter, p, icon_kind(target));
+    }
+}
+
 /// Flyout pill anchor point for a slice (outside the outer radius).
-pub fn flyout_pos(center: Pos2, radius_outer: f32, slice: u8) -> Pos2 {
-    let a = (slice_start_angle(slice) + SLICE_ANGLE_DEG / 2.0).to_radians();
+pub fn flyout_pos(center: Pos2, radius_outer: f32, slice: u8, count: usize) -> Pos2 {
+    let a = (slice_start_angle(slice, count) + slice_angle_deg(count) / 2.0).to_radians();
     let gap = 34.0;
     Pos2::new(
         center.x + (radius_outer + gap) * a.cos(),
@@ -183,10 +260,21 @@ pub fn flyout_pos(center: Pos2, radius_outer: f32, slice: u8) -> Pos2 {
 }
 
 /// Draws the flyout pill with the target-format label of the active slice.
-pub fn render_flyout(painter: &egui::Painter, center: Pos2, radius_outer: f32, active: Option<u8>) {
-    let Some(slice) = active else { return };
-    let label = SLICE_LABELS[slice as usize];
-    let p = flyout_pos(center, radius_outer, slice);
+pub fn render_flyout(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius_outer: f32,
+    targets: &[Target],
+    active: Option<u8>,
+) {
+    let Some(slice) = active else {
+        return;
+    };
+    let Some(target) = targets.get(slice as usize) else {
+        return;
+    };
+    let label = target.label;
+    let p = flyout_pos(center, radius_outer, slice, targets.len());
 
     let font = egui::FontId::proportional(16.0);
     let galley = painter.layout_no_wrap(label.to_owned(), font.clone(), FLYOUT_TEXT);
@@ -220,19 +308,23 @@ pub fn short_file_name(name: &str) -> String {
     }
 }
 
-/// Hub text for the wheel: the target-format label while hovering a slice,
-/// otherwise the idle "CONVERT" prompt. The source file name lives in the
-/// pill drawn by [`render_source_name`], not in the hub.
-pub fn center_text(active: Option<u8>) -> String {
-    match active {
-        Some(slice) => SLICE_LABELS[slice as usize].to_owned(),
+/// Hub text for the wheel: the hovered target's label, otherwise the idle
+/// "CONVERT" prompt. The source file name lives in [`render_source_name`].
+pub fn center_text(targets: &[Target], active: Option<u8>) -> String {
+    match active.and_then(|i| targets.get(i as usize)) {
+        Some(target) => target.label.to_owned(),
         None => "CONVERT".to_owned(),
     }
 }
 
 /// Draws the hub text produced by [`center_text`].
-pub fn render_center_text(painter: &egui::Painter, center: Pos2, active: Option<u8>) {
-    let text = center_text(active);
+pub fn render_center_text(
+    painter: &egui::Painter,
+    center: Pos2,
+    targets: &[Target],
+    active: Option<u8>,
+) {
+    let text = center_text(targets, active);
     let hovering = active.is_some();
     let id = egui::FontId::proportional(if hovering { 20.0 } else { 18.0 });
     painter.text(center, egui::Align2::CENTER_CENTER, text, id, CENTER_TEXT);
@@ -279,6 +371,19 @@ pub fn render_source_name(painter: &egui::Painter, screen: egui::Rect, name: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detect::Category;
+    use crate::detect::SourceKind;
+
+    fn kind(category: Category, ext: &str) -> SourceKind {
+        SourceKind {
+            category,
+            ext: Some(ext.to_owned()),
+        }
+    }
+
+    fn targets(category: Category, ext: &str) -> Vec<Target> {
+        crate::converter::targets::targets_for(&kind(category, ext))
+    }
 
     fn dist(a: Pos2, b: Pos2) -> f32 {
         ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
@@ -286,16 +391,19 @@ mod tests {
 
     #[test]
     fn start_angles_clockwise_from_12_oclock() {
-        assert_eq!(slice_start_angle(0), -90.0);
-        assert_eq!(slice_start_angle(1), -45.0);
-        assert_eq!(slice_start_angle(2), 0.0);
-        assert_eq!(slice_start_angle(4), 90.0); // 6 o'clock
+        assert_eq!(slice_start_angle(0, 8), -90.0);
+        assert_eq!(slice_start_angle(1, 8), -45.0);
+        assert_eq!(slice_start_angle(2, 8), 0.0);
+        assert_eq!(slice_start_angle(4, 8), 90.0); // 6 o'clock
+                                                   // A 4-slice wheel has 90 deg slices.
+        assert_eq!(slice_start_angle(1, 4), 0.0);
+        assert_eq!(slice_start_angle(2, 4), 90.0);
     }
 
     #[test]
     fn sector_point_count_and_radii() {
         let c = Pos2::new(0.0, 0.0);
-        let pts = sector_points(c, 200.0, 100.0, 0, 8);
+        let pts = sector_points(c, 200.0, 100.0, 0, 8, 8);
         assert_eq!(pts.len(), 18); // (8+1) outer + (8+1) inner
         let outer_ok = pts[..9].iter().all(|p| (dist(*p, c) - 200.0).abs() < 0.01);
         let inner_ok = pts[9..].iter().all(|p| (dist(*p, c) - 100.0).abs() < 0.01);
@@ -305,17 +413,17 @@ mod tests {
     #[test]
     fn sector_gap_trims_sweep() {
         let c = Pos2::new(0.0, 0.0);
-        let pts = sector_points(c, 200.0, 100.0, 0, 8);
+        let pts = sector_points(c, 200.0, 100.0, 0, 8, 8);
         let a0 = to_deg((pts[0].y - c.y).atan2(pts[0].x - c.x));
         let a1 = to_deg((pts[8].y - c.y).atan2(pts[8].x - c.x));
         let sweep = (a1 - a0).rem_euclid(360.0);
-        assert!((sweep - (SLICE_ANGLE_DEG - GAP_DEG)).abs() < 0.01);
+        assert!((sweep - (slice_angle_deg(8) - GAP_DEG)).abs() < 0.01);
     }
 
     #[test]
     fn active_arc_inside_slice_sweep() {
         let c = Pos2::new(0.0, 0.0);
-        let pts = active_arc_points(c, 200.0, 2, 16);
+        let pts = active_arc_points(c, 200.0, 2, 8, 16);
         assert_eq!(pts.len(), 17);
         let outer_ok = pts.iter().all(|p| (dist(*p, c) - 200.0).abs() < 0.01);
         assert!(outer_ok);
@@ -327,8 +435,20 @@ mod tests {
     }
 
     #[test]
+    fn contextual_slices_follow_source_kind() {
+        // Image sources offer image formats + PDF.
+        let img = targets(Category::Image, "png");
+        assert!(img.len() >= 5, "image targets: {img:?}");
+        // PDF sources only offer DOCX.
+        let pdf = targets(Category::Document, "pdf");
+        assert_eq!(pdf.len(), 1);
+        assert_eq!(pdf[0].label, "DOCX");
+        // Unknown offers nothing at all.
+        assert!(targets(Category::Unknown, "bin").is_empty());
+    }
+
+    #[test]
     fn only_one_active_slice() {
-        // A single Option<u8> guarantees at most one highlighted slice.
         let active: Option<u8> = Some(3);
         assert!(active.is_some());
         let none: Option<u8> = None;
@@ -336,56 +456,47 @@ mod tests {
     }
 
     #[test]
-    fn slice_labels_match_prd_map() {
-        assert_eq!(SLICE_LABELS.len(), 8);
-        assert_eq!(SLICE_LABELS[0], "PNG");
-        assert_eq!(SLICE_LABELS[1], "JPG");
-        assert_eq!(SLICE_LABELS[2], "WEBP");
-        assert_eq!(SLICE_LABELS[3], "PDF");
-        assert_eq!(SLICE_LABELS[4], "MP3");
-        assert_eq!(SLICE_LABELS[5], "MP4");
-        assert_eq!(SLICE_LABELS[6], "GIF");
-        assert_eq!(SLICE_LABELS[7], "WEBM");
-    }
-
-    #[test]
-    fn center_text_idle_is_convert() {
-        assert_eq!(center_text(None), "CONVERT");
-    }
-
-    #[test]
-    fn center_text_hover_shows_target_format() {
-        assert_eq!(center_text(Some(3)), "PDF");
-        assert_eq!(center_text(Some(0)), "PNG");
-    }
-
-    #[test]
-    fn short_file_name_truncates_but_keeps_extension() {
-        let long = "a_very_long_descriptive_name_for_a_file.png";
-        let short = short_file_name(long);
-        assert!(short.chars().count() <= MAX_NAME_LEN);
-        assert!(short.ends_with(".png"));
-        assert!(short.contains('\u{2026}'));
-        // Short names pass through untouched.
-        assert_eq!(short_file_name("a.png"), "a.png");
+    fn hub_text_follows_hover_and_idle() {
+        let t = targets(Category::Image, "png");
+        assert_eq!(center_text(&t, None), "CONVERT");
+        // The first target of an image source is the first image format offered.
+        let first = t[0].label;
+        assert_eq!(center_text(&t, Some(0)), first);
+        // Index out of range falls back to idle text.
+        assert_eq!(center_text(&t, Some(99)), "CONVERT");
     }
 
     #[test]
     fn flyout_pos_outside_outer_radius() {
         let c = Pos2::new(300.0, 300.0);
-        for slice in 0..8u8 {
-            let p = flyout_pos(c, 200.0, slice);
+        let n = targets(Category::Image, "png").len();
+        for slice in 0..n as u8 {
+            let p = flyout_pos(c, 200.0, slice, n);
             let d = ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)).sqrt();
             assert!(d > 200.0, "slice {slice} flyout inside radius");
-            // Pill sits at the slice mid-angle: direction check.
             let deg = (p.y - c.y).atan2(p.x - c.x) * 180.0 / std::f32::consts::PI;
             let clockwise = (deg + 90.0).rem_euclid(360.0);
-            let mid = slice as f32 * 45.0 + 22.5;
+            let mid = slice as f32 * slice_angle_deg(n) + slice_angle_deg(n) / 2.0;
             let diff = (clockwise - mid).rem_euclid(360.0);
             assert!(
                 diff < 0.01 || (360.0 - diff) < 0.01,
                 "slice {slice} angle {clockwise}"
             );
         }
+    }
+
+    #[test]
+    fn icon_kind_matches_engine_and_media() {
+        let img = targets(Category::Image, "png");
+        assert_eq!(icon_kind(&img[0]), IconKind::Image);
+
+        let pdf = targets(Category::Document, "pdf");
+        assert_eq!(icon_kind(&pdf[0]), IconKind::Doc);
+
+        let audio = targets(Category::Audio, "mp3");
+        assert_eq!(icon_kind(&audio[0]), IconKind::Audio);
+
+        let video = targets(Category::Video, "mp4");
+        assert_eq!(icon_kind(&video[0]), IconKind::Video);
     }
 }

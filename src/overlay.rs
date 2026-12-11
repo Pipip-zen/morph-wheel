@@ -19,6 +19,7 @@ pub struct OverlayApp {
     cursor: (f64, f64),
     center_screen: (f64, f64),
     file_name: Option<String>,
+    targets: Vec<crate::converter::targets::Target>,
 }
 
 impl OverlayApp {
@@ -29,6 +30,7 @@ impl OverlayApp {
             cursor: (0.0, 0.0),
             center_screen: (0.0, 0.0),
             file_name: None,
+            targets: Vec::new(),
         }
     }
 
@@ -39,10 +41,10 @@ impl OverlayApp {
                     eprintln!("event: show ({x:.0},{y:.0})");
                     self.cursor = (x, y);
                     self.visible = true;
-                    // Pull the source file name from the clipboard for the hub label.
+                    // Pull the source file name + contextual targets from the clipboard.
                     self.file_name = match crate::clipboard::read_clipboard_file() {
                         Ok(path) => {
-                            match crate::detect::detect_file(&path) {
+                            self.targets = match crate::detect::detect_file(&path) {
                                 Ok(kind) => {
                                     let targets = crate::converter::targets::targets_for(&kind);
                                     let labels: Vec<&str> =
@@ -51,14 +53,19 @@ impl OverlayApp {
                                         "detect: {:?} ext={:?} targets={labels:?}",
                                         kind.category, kind.ext
                                     );
+                                    targets
                                 }
-                                Err(e) => eprintln!("detect: error ({e})"),
-                            }
+                                Err(e) => {
+                                    eprintln!("detect: error ({e})");
+                                    Vec::new()
+                                }
+                            };
                             eprintln!("clipboard: file = {}", path.display());
                             path.file_name().map(|n| n.to_string_lossy().into_owned())
                         }
                         Err(e) => {
                             eprintln!("clipboard: none ({e})");
+                            self.targets = Vec::new();
                             None
                         }
                     };
@@ -123,14 +130,32 @@ impl eframe::App for OverlayApp {
                 // No backdrop layer (user preference): the wheel surface is transparent
                 // and only the slices + hub are drawn.
 
+                if self.targets.is_empty() {
+                    // Unknown / unsupported source: no wheel, just a message.
+                    ui.painter().text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        "Format tidak dikenali",
+                        egui::FontId::proportional(16.0),
+                        crate::wheel::render::CENTER_TEXT,
+                    );
+                    if let Some(name) = self.file_name.as_deref() {
+                        crate::wheel::render::render_source_name(ui.painter(), screen, name);
+                    }
+                    return;
+                }
+
+                let count = self.targets.len();
                 // Active slice from cursor direction relative to wheel center.
-                let active = active_slice(self.center_screen, self.cursor, radius_inner as f64);
+                let active =
+                    active_slice(self.center_screen, self.cursor, radius_inner as f64, count);
 
                 crate::wheel::render::render_wheel(
                     ui.painter(),
                     center,
                     radius_outer,
                     radius_inner,
+                    &self.targets,
                     active,
                 );
 
@@ -139,10 +164,22 @@ impl eframe::App for OverlayApp {
                     center,
                     radius_outer,
                     radius_inner,
+                    &self.targets,
                 );
-                crate::wheel::render::render_flyout(ui.painter(), center, radius_outer, active);
+                crate::wheel::render::render_flyout(
+                    ui.painter(),
+                    center,
+                    radius_outer,
+                    &self.targets,
+                    active,
+                );
 
-                crate::wheel::render::render_center_text(ui.painter(), center, active);
+                crate::wheel::render::render_center_text(
+                    ui.painter(),
+                    center,
+                    &self.targets,
+                    active,
+                );
 
                 if let Some(name) = self.file_name.as_deref() {
                     crate::wheel::render::render_source_name(ui.painter(), screen, name);
@@ -152,11 +189,12 @@ impl eframe::App for OverlayApp {
 }
 
 /// Active slice under global cursor, or None while inside the hub.
-fn active_slice(center: (f64, f64), cursor: (f64, f64), min_dist: f64) -> Option<u8> {
+fn active_slice(center: (f64, f64), cursor: (f64, f64), min_dist: f64, count: usize) -> Option<u8> {
     crate::wheel::hit_test(
         egui::pos2(center.0 as f32, center.1 as f32),
         egui::pos2(cursor.0 as f32, cursor.1 as f32),
         min_dist as f32,
+        count,
     )
 }
 
@@ -191,8 +229,8 @@ mod tests {
     #[test]
     fn active_slice_none_inside_hub() {
         let c = (500.0, 500.0);
-        assert_eq!(active_slice(c, (500.0, 500.0), 100.0), None);
-        assert_eq!(active_slice(c, (510.0, 500.0), 100.0), None);
+        assert_eq!(active_slice(c, (500.0, 500.0), 100.0, 8), None);
+        assert_eq!(active_slice(c, (510.0, 500.0), 100.0, 8), None);
     }
 
     #[test]
@@ -205,12 +243,12 @@ mod tests {
             (c.0 + radius * r.sin(), c.1 - radius * r.cos())
         };
         // 12 o'clock = slice 0, clockwise.
-        assert_eq!(active_slice(c, at(0.0), 100.0), Some(0));
-        assert_eq!(active_slice(c, at(45.0), 100.0), Some(1));
-        assert_eq!(active_slice(c, at(90.0), 100.0), Some(2));
-        assert_eq!(active_slice(c, at(180.0), 100.0), Some(4));
-        assert_eq!(active_slice(c, at(270.0), 100.0), Some(6));
+        assert_eq!(active_slice(c, at(0.0), 100.0, 8), Some(0));
+        assert_eq!(active_slice(c, at(45.0), 100.0, 8), Some(1));
+        assert_eq!(active_slice(c, at(90.0), 100.0, 8), Some(2));
+        assert_eq!(active_slice(c, at(180.0), 100.0, 8), Some(4));
+        assert_eq!(active_slice(c, at(270.0), 100.0, 8), Some(6));
         // 315 deg = slice 7 (up-left).
-        assert_eq!(active_slice(c, at(315.0), 100.0), Some(7));
+        assert_eq!(active_slice(c, at(315.0), 100.0, 8), Some(7));
     }
 }

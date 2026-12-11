@@ -27,8 +27,13 @@ pub struct SourceKind {
     pub ext: Option<String>,
 }
 
-/// Text document extensions without a stable magic signature.
-const TEXT_DOC_EXTS: &[&str] = &["rtf", "txt"];
+/// Document extensions that may present as a generic container (ZIP/OLE) to
+/// magic-byte detection. `docx`/`pptx`/`xlsx` are ZIP; `doc`/`ppt`/`xls` are
+/// OLE compound files. When `infer` only sees the container, we trust the
+/// extension. `rtf`/`txt` simply have no signature at all.
+const DOCUMENT_EXTS: &[&str] = &[
+    "docx", "doc", "odt", "rtf", "txt", "pptx", "ppt", "xlsx", "xls",
+];
 
 /// Maps an `infer` matcher type to our coarse category.
 fn category_of(matcher: infer::MatcherType) -> Category {
@@ -75,7 +80,7 @@ pub fn detect_file(path: &Path) -> io::Result<SourceKind> {
     if kind.category == Category::Unknown {
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             let ext = ext.to_ascii_lowercase();
-            if TEXT_DOC_EXTS.contains(&ext.as_str()) {
+            if DOCUMENT_EXTS.contains(&ext.as_str()) {
                 kind = SourceKind {
                     category: Category::Document,
                     ext: Some(ext),
@@ -162,6 +167,24 @@ mod tests {
         let kind = kind.expect("detect");
         assert_eq!(kind.category, Category::Document);
         assert_eq!(kind.ext.as_deref(), Some("rtf"));
+    }
+
+    #[test]
+    fn real_ooxml_falls_back_to_extension() {
+        // A real docx is a ZIP whose first entry may not be the one `infer`
+        // expects, so magic bytes yield a generic "zip". The extension rescues it.
+        let dir = std::env::temp_dir();
+        let path = dir.join("morph_detect_report.docx");
+        // ZIP local header with a non-OOXML first entry name.
+        let mut bytes = vec![b'P', b'K', 0x03, 0x04];
+        bytes.resize(0x1E, 0);
+        bytes.extend_from_slice(b"[Content_Types].xml");
+        std::fs::write(&path, &bytes).expect("write");
+        let kind = detect_file(&path);
+        let _ = std::fs::remove_file(&path);
+        let kind = kind.expect("detect");
+        assert_eq!(kind.category, Category::Document);
+        assert_eq!(kind.ext.as_deref(), Some("docx"));
     }
 
     #[test]
