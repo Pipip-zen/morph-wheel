@@ -92,6 +92,14 @@ impl eframe::App for OverlayApp {
                     active,
                 );
 
+                crate::wheel::render::render_icons(
+                    ui.painter(),
+                    center,
+                    radius_outer,
+                    radius_inner,
+                );
+                crate::wheel::render::render_flyout(ui.painter(), center, radius_outer, active);
+
                 ui.painter().text(
                     center,
                     egui::Align2::CENTER_CENTER,

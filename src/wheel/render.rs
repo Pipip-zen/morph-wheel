@@ -13,6 +13,13 @@ pub const ACTIVE_ARC: Color32 = Color32::WHITE;
 pub const ACTIVE_ARC_WIDTH: f32 = 5.0;
 pub const GAP_DEG: f32 = 3.0;
 
+/// Target format per slice, clockwise from 12 o'clock (PRD Lampiran B).
+pub const SLICE_LABELS: [&str; 8] = ["PNG", "JPG", "WEBP", "PDF", "MP3", "MP4", "GIF", "WEBM"];
+pub const ICON_STROKE: f32 = 1.5;
+pub const ICON_COLOR: Color32 = Color32::from_rgb(200, 200, 208);
+pub const FLYOUT_FILL: Color32 = Color32::from_rgb(18, 18, 22);
+pub const FLYOUT_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
+
 /// Start angle of a slice in degrees. 0 deg = 3 o'clock, y-down screen space.
 /// Slice 0 starts at 12 o'clock (-90 deg), slices run clockwise.
 pub fn slice_start_angle(slice: u8) -> f32 {
@@ -100,6 +107,92 @@ pub fn render_wheel(
     );
 }
 
+/// Draws a line icon per slice at the slice's mid radial position.
+/// Category glyphs: image = square outline, audio = circle, video = play triangle.
+pub fn render_icons(painter: &egui::Painter, center: Pos2, radius_outer: f32, radius_inner: f32) {
+    let stroke = egui::epaint::PathStroke::new(ICON_STROKE, ICON_COLOR);
+    let ls = egui::Stroke::new(ICON_STROKE, ICON_COLOR);
+    let mid_radius = (radius_outer + radius_inner) / 2.0;
+
+    for slice in 0..SLICE_COUNT as u8 {
+        let a = (slice_start_angle(slice) + SLICE_ANGLE_DEG / 2.0).to_radians();
+        let p = Pos2::new(
+            center.x + mid_radius * a.cos(),
+            center.y + mid_radius * a.sin(),
+        );
+        match slice {
+            // Image: square outline with small sun dot.
+            0..=3 => {
+                let r = 9.0;
+                let rect = egui::Rect::from_min_max(
+                    Pos2::new(p.x - r, p.y - r),
+                    Pos2::new(p.x + r, p.y + r),
+                );
+                painter.rect_stroke(rect, 2.0, ls, egui::StrokeKind::Inside);
+                painter.circle_stroke(p + egui::vec2(-r * 0.25, -r * 0.25), 2.0, ls);
+                painter.line_segment(
+                    [
+                        Pos2::new(p.x - r * 0.7, p.y + r * 0.7),
+                        Pos2::new(p.x - r * 0.1, p.y + r * 0.1),
+                    ],
+                    ls,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(p.x - r * 0.1, p.y + r * 0.1),
+                        Pos2::new(p.x + r * 0.7, p.y + r * 0.7),
+                    ],
+                    ls,
+                );
+            }
+            // Audio: circle with a stem.
+            4 => {
+                painter.circle_stroke(p, 9.0, ls);
+                painter.line_segment([p + egui::vec2(9.0, 0.0), p + egui::vec2(9.0, -14.0)], ls);
+                painter.line_segment(
+                    [p + egui::vec2(9.0, -14.0), p + egui::vec2(15.0, -10.0)],
+                    ls,
+                );
+            }
+            // Video: play triangle.
+            _ => {
+                let r = 10.0;
+                let pts = [
+                    Pos2::new(p.x - r * 0.7, p.y - r),
+                    Pos2::new(p.x - r * 0.7, p.y + r),
+                    Pos2::new(p.x + r, p.y),
+                ];
+                painter.add(egui::Shape::line(pts.to_vec(), stroke.clone()));
+            }
+        }
+    }
+}
+
+/// Flyout pill anchor point for a slice (outside the outer radius).
+pub fn flyout_pos(center: Pos2, radius_outer: f32, slice: u8) -> Pos2 {
+    let a = (slice_start_angle(slice) + SLICE_ANGLE_DEG / 2.0).to_radians();
+    let gap = 34.0;
+    Pos2::new(
+        center.x + (radius_outer + gap) * a.cos(),
+        center.y + (radius_outer + gap) * a.sin(),
+    )
+}
+
+/// Draws the flyout pill with the target-format label of the active slice.
+pub fn render_flyout(painter: &egui::Painter, center: Pos2, radius_outer: f32, active: Option<u8>) {
+    let Some(slice) = active else { return };
+    let label = SLICE_LABELS[slice as usize];
+    let p = flyout_pos(center, radius_outer, slice);
+
+    let font = egui::FontId::proportional(16.0);
+    let galley = painter.layout_no_wrap(label.to_owned(), font.clone(), FLYOUT_TEXT);
+    let pad = 10.0;
+    let size = galley.size();
+    let rect = egui::Rect::from_center_size(p, size + egui::vec2(pad * 2.0, pad * 1.2));
+    painter.rect_filled(rect, 8.0, FLYOUT_FILL);
+    painter.galley(rect.min + egui::vec2(pad, pad * 0.6), galley, FLYOUT_TEXT);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +250,37 @@ mod tests {
         assert!(active.is_some());
         let none: Option<u8> = None;
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn slice_labels_match_prd_map() {
+        assert_eq!(SLICE_LABELS.len(), 8);
+        assert_eq!(SLICE_LABELS[0], "PNG");
+        assert_eq!(SLICE_LABELS[1], "JPG");
+        assert_eq!(SLICE_LABELS[2], "WEBP");
+        assert_eq!(SLICE_LABELS[3], "PDF");
+        assert_eq!(SLICE_LABELS[4], "MP3");
+        assert_eq!(SLICE_LABELS[5], "MP4");
+        assert_eq!(SLICE_LABELS[6], "GIF");
+        assert_eq!(SLICE_LABELS[7], "WEBM");
+    }
+
+    #[test]
+    fn flyout_pos_outside_outer_radius() {
+        let c = Pos2::new(300.0, 300.0);
+        for slice in 0..8u8 {
+            let p = flyout_pos(c, 200.0, slice);
+            let d = ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)).sqrt();
+            assert!(d > 200.0, "slice {slice} flyout inside radius");
+            // Pill sits at the slice mid-angle: direction check.
+            let deg = (p.y - c.y).atan2(p.x - c.x) * 180.0 / std::f32::consts::PI;
+            let clockwise = (deg + 90.0).rem_euclid(360.0);
+            let mid = slice as f32 * 45.0 + 22.5;
+            let diff = (clockwise - mid).rem_euclid(360.0);
+            assert!(
+                diff < 0.01 || (360.0 - diff) < 0.01,
+                "slice {slice} angle {clockwise}"
+            );
+        }
     }
 }
