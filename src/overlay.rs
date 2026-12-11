@@ -43,7 +43,15 @@ impl OverlayApp {
                     self.file_name = match crate::clipboard::read_clipboard_file() {
                         Ok(path) => {
                             match crate::detect::detect_file(&path) {
-                                Ok(cat) => eprintln!("detect: {cat:?}"),
+                                Ok(kind) => {
+                                    let targets = crate::converter::targets::targets_for(&kind);
+                                    let labels: Vec<&str> =
+                                        targets.iter().map(|t| t.label).collect();
+                                    eprintln!(
+                                        "detect: {:?} ext={:?} targets={labels:?}",
+                                        kind.category, kind.ext
+                                    );
+                                }
                                 Err(e) => eprintln!("detect: error ({e})"),
                             }
                             eprintln!("clipboard: file = {}", path.display());
