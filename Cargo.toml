@@ -1,0 +1,17 @@
+[package]
+name = "morph"
+version = "0.1.0"
+edition = "2021"
+description = "Radial file converter for Windows"
+
+[dependencies]
+eframe = "0.33"
+egui = "0.33"
+rdev = "0.5"
+arboard = "3"
+infer = "0.19"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+opener = "0.8"
+serde = { version = "1", features = ["derive"] }
+ron = "0.11"
+anyhow = "1"
