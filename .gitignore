@@ -20,3 +20,7 @@ PRD.md
 
 # Local dev helper (machine-specific paths)
 dev.cmd
+
+# Local debug scratch files
+*.log
+wininfo.ps1

@@ -1,4 +1,8 @@
 //! Transparent non-activating overlay window. E0-T02, E0-T04.
+//!
+//! The window stays "visible" to the OS at all times (so the egui update loop
+//! keeps running and hook events keep being drained), but it is parked
+//! off-screen while idle and only moved over the cursor while the wheel is up.
 
 use eframe::egui;
 use std::sync::mpsc::Receiver;
@@ -6,6 +10,8 @@ use std::sync::mpsc::Receiver;
 use crate::input_hook::HookEvent;
 
 const WHEEL_SIZE: f32 = 600.0;
+/// Off-screen parking spot (outside any monitor's desktop).
+const PARKED: egui::Pos2 = egui::pos2(-20000.0, -20000.0);
 
 pub struct OverlayApp {
     rx: Receiver<HookEvent>,
@@ -31,19 +37,25 @@ impl OverlayApp {
                     eprintln!("event: show ({x:.0},{y:.0})");
                     self.cursor = (x, y);
                     self.visible = true;
-                    // Center wheel on cursor, clamped to screen edge.
-                    let origin = (
-                        (x - WHEEL_SIZE as f64 / 2.0).max(0.0),
-                        (y - WHEEL_SIZE as f64 / 2.0).max(0.0),
+
+                    // rdev reports physical pixels; egui viewport coords are logical
+                    // and get multiplied by `pixels_per_point` before reaching winit.
+                    let scale = ctx.pixels_per_point();
+                    let half_phys = WHEEL_SIZE * scale / 2.0;
+                    let phys_origin = (
+                        (x - half_phys as f64).max(0.0),
+                        (y - half_phys as f64).max(0.0),
                     );
-                    // Wheel center in global screen coords (origin + half size).
+                    // Wheel center in physical screen coords = where the cursor is.
                     self.center_screen = (
-                        origin.0 + WHEEL_SIZE as f64 / 2.0,
-                        origin.1 + WHEEL_SIZE as f64 / 2.0,
+                        phys_origin.0 + half_phys as f64,
+                        phys_origin.1 + half_phys as f64,
                     );
-                    let pos = egui::pos2(origin.0 as f32, origin.1 as f32);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    let logical_origin = egui::pos2(
+                        (phys_origin.0 / scale as f64) as f32,
+                        (phys_origin.1 / scale as f64) as f32,
+                    );
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(logical_origin));
                 }
                 HookEvent::CursorMoved { x, y } => {
                     self.cursor = (x, y);
@@ -51,7 +63,8 @@ impl OverlayApp {
                 HookEvent::Confirm | HookEvent::Cancel => {
                     eprintln!("event: hide");
                     self.visible = false;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    // Park off-screen; window stays visible so the update loop lives.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(PARKED));
                 }
             }
         }
@@ -59,6 +72,11 @@ impl OverlayApp {
 }
 
 impl eframe::App for OverlayApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Fully transparent: the window is only a canvas for the wheel glyphs.
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
 
@@ -77,9 +95,8 @@ impl eframe::App for OverlayApp {
                 let radius_outer = screen.width().min(screen.height()) * 0.42;
                 let radius_inner = radius_outer * 0.45;
 
-                // Backdrop dim over whole surface (PRD: #000 @ ~55%).
-                ui.painter()
-                    .rect_filled(screen, 0.0, crate::wheel::render::BACKDROP_FILL);
+                // No backdrop layer (user preference): the wheel surface is transparent
+                // and only the slices + hub are drawn.
 
                 // Active slice from cursor direction relative to wheel center.
                 let active = active_slice(self.center_screen, self.cursor, (radius_inner as f64));
@@ -128,7 +145,9 @@ pub fn window_options() -> eframe::NativeOptions {
             .with_decorations(false)
             .with_always_on_top()
             .with_active(false)
-            .with_visible(false)
+            .with_taskbar(false)
+            .with_visible(true)
+            .with_position(PARKED)
             .with_inner_size(egui::vec2(WHEEL_SIZE, WHEEL_SIZE)),
         ..Default::default()
     }
