@@ -42,9 +42,12 @@ impl OverlayApp {
                     // Pull the source file name from the clipboard for the hub label.
                     self.file_name = match crate::clipboard::read_clipboard_file() {
                         Ok(path) => {
-                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                            match crate::detect::detect_file(&path) {
+                                Ok(cat) => eprintln!("detect: {cat:?}"),
+                                Err(e) => eprintln!("detect: error ({e})"),
+                            }
                             eprintln!("clipboard: file = {}", path.display());
-                            name
+                            path.file_name().map(|n| n.to_string_lossy().into_owned())
                         }
                         Err(e) => {
                             eprintln!("clipboard: none ({e})");
