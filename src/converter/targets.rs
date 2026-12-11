@@ -133,7 +133,7 @@ const IMAGE_TARGETS: &[Target] = &[
 const WORD_DOC_TARGETS: &[Target] = &[TARGET_PDF, TARGET_DOCX, TARGET_ODT, TARGET_RTF, TARGET_TXT];
 
 /// PDF keeps only lossless-ish text export; PDF->PPT is intentionally absent.
-const PDF_TARGETS: &[Target] = &[TARGET_DOCX];
+const PDF_TARGETS: &[Target] = &[TARGET_DOCX, TARGET_TXT, TARGET_ODT];
 
 const AUDIO_TARGETS: &[Target] = &[TARGET_MP3, TARGET_WAV, TARGET_FLAC, TARGET_AAC, TARGET_OGG];
 
