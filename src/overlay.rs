@@ -105,15 +105,11 @@ impl eframe::App for OverlayApp {
 
 /// Active slice under global cursor, or None while inside the hub.
 fn active_slice(center: (f64, f64), cursor: (f64, f64), min_dist: f64) -> Option<u8> {
-    let dx = cursor.0 - center.0;
-    let dy = cursor.1 - center.1;
-    if (dx * dx + dy * dy).sqrt() < min_dist {
-        return None;
-    }
-    Some(crate::wheel::render::slice_index_at(
+    crate::wheel::hit_test(
         egui::pos2(center.0 as f32, center.1 as f32),
         egui::pos2(cursor.0 as f32, cursor.1 as f32),
-    ))
+        min_dist as f32,
+    )
 }
 
 /// Window options: transparent, frameless, always-on-top, non-activating.

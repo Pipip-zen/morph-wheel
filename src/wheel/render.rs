@@ -19,22 +19,8 @@ pub fn slice_start_angle(slice: u8) -> f32 {
     slice as f32 * SLICE_ANGLE_DEG - 90.0
 }
 
-/// Slice index (0..8) from an angle in degrees (0 = 12 o'clock, clockwise).
-pub fn slice_index_from_angle(deg: f32) -> u8 {
-    let d = deg.rem_euclid(360.0);
-    ((d / SLICE_ANGLE_DEG).floor() as u8).min(SLICE_COUNT as u8 - 1)
-}
-
 fn to_deg(rad: f32) -> f32 {
     rad * 180.0 / std::f32::consts::PI
-}
-
-/// Slice index under a cursor position, relative to wheel center.
-pub fn slice_index_at(center: Pos2, pos: Pos2) -> u8 {
-    let dx = pos.x - center.x;
-    let dy = pos.y - center.y;
-    let deg = to_deg(dy.atan2(dx));
-    slice_index_from_angle(deg + 90.0)
 }
 
 /// Points along the outer edge of a slice, used for the active highlight arc.
@@ -117,21 +103,9 @@ pub fn render_wheel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f32::consts::PI;
 
     fn dist(a: Pos2, b: Pos2) -> f32 {
         ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
-    }
-
-    #[test]
-    fn slice_index_boundaries() {
-        assert_eq!(slice_index_from_angle(0.0), 0);
-        assert_eq!(slice_index_from_angle(44.9), 0);
-        assert_eq!(slice_index_from_angle(45.0), 1);
-        assert_eq!(slice_index_from_angle(224.9), 4);
-        assert_eq!(slice_index_from_angle(270.0), 6);
-        assert_eq!(slice_index_from_angle(359.9), 7);
-        assert_eq!(slice_index_from_angle(360.0), 0);
     }
 
     #[test]
@@ -183,28 +157,5 @@ mod tests {
         assert!(active.is_some());
         let none: Option<u8> = None;
         assert!(none.is_none());
-    }
-
-    #[test]
-    fn cursor_picks_slice() {
-        let c = Pos2::new(300.0, 300.0);
-        // Straight up (12 o'clock) = slice 0.
-        assert_eq!(slice_index_at(c, Pos2::new(300.0, 200.0)), 0);
-        // Right (3 o'clock) = slice 2.
-        assert_eq!(slice_index_at(c, Pos2::new(400.0, 300.0)), 2);
-        // Down (6 o'clock) = slice 4.
-        assert_eq!(slice_index_at(c, Pos2::new(300.0, 400.0)), 4);
-        // Up-right, 1:30 exact = 45 deg clockwise = slice 1 boundary.
-        let p = Pos2::new(
-            300.0 + 50.0 * (PI / 4.0).cos(),
-            300.0 - 50.0 * (PI / 4.0).sin(),
-        );
-        assert_eq!(slice_index_at(c, p), 1);
-        // Slightly before the boundary stays in slice 0.
-        let p0 = Pos2::new(
-            300.0 + 50.0 * (PI / 6.0).sin(),
-            300.0 - 50.0 * (PI / 6.0).cos(),
-        );
-        assert_eq!(slice_index_at(c, p0), 0);
     }
 }
