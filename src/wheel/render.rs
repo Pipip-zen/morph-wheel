@@ -9,6 +9,10 @@ pub const GAP_DEG: f32 = 3.0;
 
 /// Design tokens (PRD §8).
 pub const WHEEL_FILL: Color32 = Color32::from_rgba_unmultiplied_const(30, 30, 36, 217);
+/// Hovered slice: a touch lighter so selection reads without a loud outline.
+pub const WHEEL_FILL_ACTIVE: Color32 = Color32::from_rgba_unmultiplied_const(62, 64, 78, 240);
+/// Faint inner edge on the active slice to add depth without a bold white arc.
+pub const ACTIVE_EDGE: Color32 = Color32::from_rgba_unmultiplied_const(150, 154, 170, 90);
 pub const CENTER_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
 
 pub const ICON_STROKE: f32 = 1.5;
@@ -40,7 +44,6 @@ fn to_deg(rad: f32) -> f32 {
     rad * 180.0 / std::f32::consts::PI
 }
 
-/// Points along the outer edge of a slice, used for the active highlight arc.
 /// Points of an annulus-sector slice, clockwise: outer arc then inner arc.
 pub fn sector_points(
     center: Pos2,
@@ -78,7 +81,7 @@ pub fn render_wheel(
     radius_outer: f32,
     radius_inner: f32,
     targets: &[Target],
-    _active: Option<u8>,
+    active: Option<u8>,
 ) {
     let count = targets.len();
     for slice in 0..count as u8 {
@@ -88,6 +91,17 @@ pub fn render_wheel(
             closed: true,
             fill: WHEEL_FILL,
             stroke: egui::epaint::PathStroke::NONE,
+        }));
+    }
+
+    // Active slice: brighter fill plus a soft edge, no bold white arc.
+    if let Some(slice) = active.filter(|s| (*s as usize) < count) {
+        let pts = sector_points(center, radius_outer, radius_inner, slice, count, 16);
+        painter.add(egui::epaint::Shape::Path(egui::epaint::PathShape {
+            points: pts,
+            closed: true,
+            fill: WHEEL_FILL_ACTIVE,
+            stroke: egui::epaint::PathStroke::new(1.5_f32, ACTIVE_EDGE),
         }));
     }
 
