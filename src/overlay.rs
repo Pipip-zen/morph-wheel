@@ -166,13 +166,6 @@ impl eframe::App for OverlayApp {
                     radius_inner,
                     &self.targets,
                 );
-                crate::wheel::render::render_flyout(
-                    ui.painter(),
-                    center,
-                    radius_outer,
-                    &self.targets,
-                    active,
-                );
 
                 crate::wheel::render::render_center_text(
                     ui.painter(),

@@ -10,8 +10,6 @@ pub const GAP_DEG: f32 = 3.0;
 /// Design tokens (PRD §8).
 pub const WHEEL_FILL: Color32 = Color32::from_rgba_unmultiplied_const(30, 30, 36, 217);
 pub const CENTER_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
-pub const ACTIVE_ARC: Color32 = Color32::WHITE;
-pub const ACTIVE_ARC_WIDTH: f32 = 5.0;
 
 pub const ICON_STROKE: f32 = 1.5;
 pub const ICON_COLOR: Color32 = Color32::from_rgb(200, 200, 208);
@@ -43,23 +41,6 @@ fn to_deg(rad: f32) -> f32 {
 }
 
 /// Points along the outer edge of a slice, used for the active highlight arc.
-pub fn active_arc_points(
-    center: Pos2,
-    radius: f32,
-    slice: u8,
-    count: usize,
-    arc_segments: usize,
-) -> Vec<Pos2> {
-    let start = slice_start_angle(slice, count) + GAP_DEG / 2.0;
-    let sweep = slice_angle_deg(count) - GAP_DEG;
-    (0..=arc_segments)
-        .map(|i| {
-            let a = (start + sweep * i as f32 / arc_segments as f32).to_radians();
-            Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin())
-        })
-        .collect()
-}
-
 /// Points of an annulus-sector slice, clockwise: outer arc then inner arc.
 pub fn sector_points(
     center: Pos2,
@@ -97,7 +78,7 @@ pub fn render_wheel(
     radius_outer: f32,
     radius_inner: f32,
     targets: &[Target],
-    active: Option<u8>,
+    _active: Option<u8>,
 ) {
     let count = targets.len();
     for slice in 0..count as u8 {
@@ -108,20 +89,6 @@ pub fn render_wheel(
             fill: WHEEL_FILL,
             stroke: egui::epaint::PathStroke::NONE,
         }));
-    }
-
-    if let Some(slice) = active {
-        let pts = active_arc_points(
-            center,
-            radius_outer - ACTIVE_ARC_WIDTH / 2.0,
-            slice,
-            count,
-            16,
-        );
-        painter.add(egui::epaint::Shape::line(
-            pts,
-            egui::epaint::PathStroke::new(ACTIVE_ARC_WIDTH, ACTIVE_ARC),
-        ));
     }
 
     // Center hub.
@@ -260,6 +227,7 @@ pub fn flyout_pos(center: Pos2, radius_outer: f32, slice: u8, count: usize) -> P
 }
 
 /// Draws the flyout pill with the target-format label of the active slice.
+#[allow(dead_code)]
 pub fn render_flyout(
     painter: &egui::Painter,
     center: Pos2,
@@ -418,20 +386,6 @@ mod tests {
         let a1 = to_deg((pts[8].y - c.y).atan2(pts[8].x - c.x));
         let sweep = (a1 - a0).rem_euclid(360.0);
         assert!((sweep - (slice_angle_deg(8) - GAP_DEG)).abs() < 0.01);
-    }
-
-    #[test]
-    fn active_arc_inside_slice_sweep() {
-        let c = Pos2::new(0.0, 0.0);
-        let pts = active_arc_points(c, 200.0, 2, 8, 16);
-        assert_eq!(pts.len(), 17);
-        let outer_ok = pts.iter().all(|p| (dist(*p, c) - 200.0).abs() < 0.01);
-        assert!(outer_ok);
-        // Slice 2 spans 0..45 deg; all points within that range.
-        for p in &pts {
-            let deg = to_deg(p.y.atan2(p.x)).rem_euclid(360.0);
-            assert!(deg <= 45.0 + 0.01, "deg {deg} out of slice 2");
-        }
     }
 
     #[test]
