@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MIDDLE_BUTTON: Button = Button::Middle;
-const TRIGGER_HOLD: Duration = Duration::from_millis(150);
 
 /// Events consumed by the overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,8 +51,9 @@ pub fn meets_trigger_threshold(hold: Duration, threshold: Duration) -> bool {
     hold >= threshold
 }
 
-/// Spawns listen-only hook thread. Sends gesture events to `tx`.
-pub fn spawn_hook(tx: Sender<HookEvent>) -> std::thread::JoinHandle<()> {
+/// Spawns listen-only hook thread. Sends gesture events to `tx`. `threshold`
+/// is the hold duration (from config) before the wheel appears.
+pub fn spawn_hook(tx: Sender<HookEvent>, threshold: Duration) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let state = Arc::new(Mutex::new(HoldTrack::default()));
 
@@ -77,7 +77,7 @@ pub fn spawn_hook(tx: Sender<HookEvent>) -> std::thread::JoinHandle<()> {
                     let state = Arc::clone(&state);
                     let tx = tx.clone();
                     std::thread::spawn(move || {
-                        std::thread::sleep(TRIGGER_HOLD);
+                        std::thread::sleep(threshold);
                         if let Ok(mut t) = state.lock() {
                             if t.pressed_at.is_some() && !t.shown {
                                 t.shown = true;
@@ -90,7 +90,7 @@ pub fn spawn_hook(tx: Sender<HookEvent>) -> std::thread::JoinHandle<()> {
                 EventType::ButtonRelease(MIDDLE_BUTTON) => {
                     if let Ok(mut t) = state.lock() {
                         if let Some(hold) = t.on_release() {
-                            if t.shown && meets_trigger_threshold(hold, TRIGGER_HOLD) {
+                            if t.shown && meets_trigger_threshold(hold, threshold) {
                                 t.shown = false;
                                 let _ = tx.send(HookEvent::Confirm);
                             } else {

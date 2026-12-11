@@ -16,6 +16,7 @@ fn main() -> eframe::Result {
         cfg.trigger_hold_ms, cfg.reveal_output
     );
     let (tx, rx) = channel();
-    input_hook::spawn_hook(tx);
+    let hold = std::time::Duration::from_millis(cfg.trigger_hold_ms);
+    input_hook::spawn_hook(tx, hold);
     overlay::run(rx)
 }

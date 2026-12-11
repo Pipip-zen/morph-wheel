@@ -223,8 +223,13 @@ impl eframe::App for OverlayApp {
         self.drain_events(ctx);
         self.drain_status();
 
-        // Keep idle repaint slow but responsive to new events.
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        // Busy while showing; slow when parked to save CPU (E6-T02).
+        let interval = if self.visible || self.processing {
+            std::time::Duration::from_millis(16)
+        } else {
+            std::time::Duration::from_millis(120)
+        };
+        ctx.request_repaint_after(interval);
 
         if !self.visible {
             return;
