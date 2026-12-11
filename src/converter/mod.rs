@@ -1,5 +1,141 @@
-//! Conversion dispatcher. Implemented in E3-T03.
+//! Conversion dispatcher + job worker. E3-T03.
+//!
+//! Picks the right engine for a target, runs it with a single concurrency
+//! worker, and reports status to the UI. Engines are external binaries; this
+//! layer only routes and translates their results.
 
+pub mod document;
 pub mod image;
 pub mod media;
+pub mod output;
 pub mod targets;
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+
+use targets::{Engine, Target};
+
+/// Structured conversion failure.
+#[derive(Debug)]
+pub enum ConvertError {
+    /// The engine binary needed for this target is not installed / not on PATH.
+    ToolMissing {
+        tool: &'static str,
+        hint: &'static str,
+    },
+    /// The engine ran but failed (message usually carries its stderr).
+    Failed {
+        engine: &'static str,
+        message: String,
+    },
+    /// This conversion pair is intentionally unsupported.
+    Unsupported(String),
+    /// Filesystem / process I/O error.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for ConvertError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConvertError::ToolMissing { tool, hint } => {
+                write!(f, "{tool} not found. {hint}")
+            }
+            ConvertError::Failed { engine, message } => {
+                write!(f, "{engine} failed: {message}")
+            }
+            ConvertError::Unsupported(m) => write!(f, "{m}"),
+            ConvertError::Io(e) => write!(f, "I/O error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ConvertError {}
+
+/// Status streamed from the worker to the UI.
+#[derive(Debug, Clone)]
+pub enum JobStatus {
+    /// A conversion has begun.
+    Started { target: &'static str },
+    /// Finished successfully; path is the written output file.
+    Done { target: &'static str, path: PathBuf },
+    /// Failed; message is user-showable.
+    Error {
+        target: &'static str,
+        message: String,
+    },
+}
+
+/// Converts `source` to `target`, choosing the engine from `target.engine`.
+///
+/// Image→PDF targets carry `Engine::Document` (handled by LibreOffice), so the
+/// engine choice is honoured per target rather than per source.
+pub fn convert(source: &Path, target: &Target) -> Result<PathBuf, ConvertError> {
+    let out = output::output_path(source, target.ext);
+    match target.engine {
+        Engine::Image => image::convert(source, &out)?,
+        Engine::Ffmpeg => media::convert(source, &out)?,
+        Engine::Document => document::convert(source, &out, target.ext)?,
+    }
+    Ok(out)
+}
+
+/// Runs one job and reports status through `status`. Intended to be called on a
+/// worker thread so the UI never blocks.
+pub fn run_job(source: PathBuf, target: Target, status: Sender<JobStatus>) {
+    let _ = status.send(JobStatus::Started {
+        target: target.label,
+    });
+    match convert(&source, &target) {
+        Ok(path) => {
+            let _ = status.send(JobStatus::Done {
+                target: target.label,
+                path,
+            });
+        }
+        Err(e) => {
+            let _ = status.send(JobStatus::Error {
+                target: target.label,
+                message: e.to_string(),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::{Category, SourceKind};
+
+    #[test]
+    fn image_target_routes_to_image_engine() {
+        let kind = SourceKind {
+            category: Category::Image,
+            ext: Some("png".into()),
+        };
+        let targets = targets::targets_for(&kind);
+        let jpg = targets.iter().find(|t| t.ext == "jpg").unwrap();
+        assert_eq!(jpg.engine, Engine::Image);
+    }
+
+    #[test]
+    fn image_pdf_target_routes_to_document_engine() {
+        let kind = SourceKind {
+            category: Category::Image,
+            ext: Some("png".into()),
+        };
+        let targets = targets::targets_for(&kind);
+        let pdf = targets.iter().find(|t| t.ext == "pdf").unwrap();
+        // Image→PDF is done by LibreOffice, so it must carry the Document engine.
+        assert_eq!(pdf.engine, Engine::Document);
+    }
+
+    #[test]
+    fn error_display_is_readable() {
+        let e = ConvertError::ToolMissing {
+            tool: "FFmpeg",
+            hint: "install it",
+        };
+        assert!(e.to_string().contains("FFmpeg"));
+        assert!(e.to_string().contains("install it"));
+    }
+}

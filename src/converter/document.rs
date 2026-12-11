@@ -1,0 +1,124 @@
+//! Document engine wrapper via LibreOffice headless. E3-T06.
+//!
+//! Handles word-processing documents and PDF (PDF→DOCX/TXT, DOCX→PDF, PPTX→PDF)
+//! by shelling out to `soffice`. LibreOffice names its own output after the
+//! source stem, so we convert into the target directory then rename to the
+//! conflict-free name the dispatcher picked.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::ConvertError;
+
+/// Source formats we refuse to turn into `pptx` (poor fidelity, per spec).
+fn is_ppt_target(ext: &str) -> bool {
+    matches!(ext, "ppt" | "pptx")
+}
+
+/// Converts `src` into `out` (extension `ext`) using LibreOffice headless.
+pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
+    if is_ppt_target(ext) {
+        return Err(ConvertError::Unsupported(
+            "PDF → PPTX is not supported (use PPTX → PDF instead)".into(),
+        ));
+    }
+
+    let out_dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let args = build_args(src, &out_dir, ext);
+    let result = Command::new("soffice").args(&args).output();
+
+    let output = match result {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ConvertError::ToolMissing {
+                tool: "LibreOffice (soffice)",
+                hint: "Install LibreOffice and ensure `soffice` is on PATH \
+                       (https://www.libreoffice.org/download/).",
+            });
+        }
+        Err(e) => return Err(ConvertError::Io(e)),
+    };
+
+    if !output.status.success() {
+        return Err(ConvertError::Failed {
+            engine: "LibreOffice",
+            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
+    }
+
+    // LibreOffice writes `{src_stem}.{ext}` into `--outdir`; move it to `out`.
+    let produced = produced_path(src, &out_dir, ext);
+    if produced == out {
+        return Ok(());
+    }
+    if !produced.exists() {
+        return Err(ConvertError::Failed {
+            engine: "LibreOffice",
+            message: format!("expected output {} was not created", produced.display()),
+        });
+    }
+    if out.exists() {
+        std::fs::remove_file(out).map_err(ConvertError::Io)?;
+    }
+    std::fs::rename(&produced, out).map_err(ConvertError::Io)?;
+    Ok(())
+}
+
+/// Builds the `soffice` argument list.
+pub fn build_args(src: &Path, out_dir: &Path, ext: &str) -> Vec<String> {
+    vec![
+        "--headless".to_string(),
+        "--convert-to".to_string(),
+        ext.to_string(),
+        "--outdir".to_string(),
+        out_dir.to_string_lossy().into_owned(),
+        src.to_string_lossy().into_owned(),
+    ]
+}
+
+/// The path LibreOffice will write for `src` converted to `ext` in `dir`.
+fn produced_path(src: &Path, dir: &Path, ext: &str) -> PathBuf {
+    let stem = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    dir.join(format!("{stem}.{ext}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn args_request_headless_convert() {
+        let args = build_args(Path::new("a.docx"), Path::new("C:/out"), "pdf");
+        assert_eq!(
+            args,
+            vec![
+                "--headless".to_string(),
+                "--convert-to".to_string(),
+                "pdf".to_string(),
+                "--outdir".to_string(),
+                "C:/out".to_string(),
+                "a.docx".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn ppt_target_is_rejected_before_spawn() {
+        let err = convert(Path::new("a.pdf"), Path::new("a_converted.pptx"), "pptx").unwrap_err();
+        assert!(matches!(err, ConvertError::Unsupported(_)));
+    }
+
+    #[test]
+    fn produced_path_uses_src_stem() {
+        let p = produced_path(Path::new("C:/docs/report.docx"), Path::new("C:/out"), "pdf");
+        assert_eq!(p, Path::new("C:/out/report.pdf"));
+    }
+}
