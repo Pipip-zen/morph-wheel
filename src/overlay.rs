@@ -12,8 +12,6 @@ use crate::input_hook::HookEvent;
 const WHEEL_SIZE: f32 = 600.0;
 /// Off-screen parking spot (outside any monitor's desktop).
 const PARKED: egui::Pos2 = egui::pos2(-20000.0, -20000.0);
-/// Placeholder source name shown in the hub until clipboard reading lands (E2-T01).
-const PLACEHOLDER_FILE: &str = "clipboard.png";
 
 pub struct OverlayApp {
     rx: Receiver<HookEvent>,
@@ -30,8 +28,7 @@ impl OverlayApp {
             visible: false,
             cursor: (0.0, 0.0),
             center_screen: (0.0, 0.0),
-            // TODO(E2-T01): replace with the clipboard file name.
-            file_name: Some(PLACEHOLDER_FILE.to_owned()),
+            file_name: None,
         }
     }
 
@@ -42,6 +39,11 @@ impl OverlayApp {
                     eprintln!("event: show ({x:.0},{y:.0})");
                     self.cursor = (x, y);
                     self.visible = true;
+                    // Pull the source file name from the clipboard for the hub label.
+                    self.file_name = match crate::clipboard::read_clipboard_file() {
+                        Ok(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                        Err(_) => None,
+                    };
 
                     // rdev reports physical pixels; egui viewport coords are logical
                     // and get multiplied by `pixels_per_point` before reaching winit.
@@ -104,7 +106,7 @@ impl eframe::App for OverlayApp {
                 // and only the slices + hub are drawn.
 
                 // Active slice from cursor direction relative to wheel center.
-                let active = active_slice(self.center_screen, self.cursor, (radius_inner as f64));
+                let active = active_slice(self.center_screen, self.cursor, radius_inner as f64);
 
                 crate::wheel::render::render_wheel(
                     ui.painter(),

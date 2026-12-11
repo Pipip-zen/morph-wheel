@@ -7,7 +7,6 @@ pub const SLICE_ANGLE_DEG: f32 = 45.0;
 
 /// Design tokens (PRD §8).
 pub const WHEEL_FILL: Color32 = Color32::from_rgba_unmultiplied_const(30, 30, 36, 217);
-pub const BACKDROP_FILL: Color32 = Color32::from_rgba_unmultiplied_const(0, 0, 0, 140);
 pub const CENTER_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
 pub const ACTIVE_ARC: Color32 = Color32::WHITE;
 pub const ACTIVE_ARC_WIDTH: f32 = 5.0;
@@ -29,6 +28,7 @@ pub fn slice_start_angle(slice: u8) -> f32 {
     slice as f32 * SLICE_ANGLE_DEG - 90.0
 }
 
+#[cfg(test)]
 fn to_deg(rad: f32) -> f32 {
     rad * 180.0 / std::f32::consts::PI
 }
