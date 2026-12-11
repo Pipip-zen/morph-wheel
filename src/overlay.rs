@@ -12,12 +12,15 @@ use crate::input_hook::HookEvent;
 const WHEEL_SIZE: f32 = 600.0;
 /// Off-screen parking spot (outside any monitor's desktop).
 const PARKED: egui::Pos2 = egui::pos2(-20000.0, -20000.0);
+/// Placeholder source name shown in the hub until clipboard reading lands (E2-T01).
+const PLACEHOLDER_FILE: &str = "clipboard.png";
 
 pub struct OverlayApp {
     rx: Receiver<HookEvent>,
     visible: bool,
     cursor: (f64, f64),
     center_screen: (f64, f64),
+    file_name: Option<String>,
 }
 
 impl OverlayApp {
@@ -27,6 +30,8 @@ impl OverlayApp {
             visible: false,
             cursor: (0.0, 0.0),
             center_screen: (0.0, 0.0),
+            // TODO(E2-T01): replace with the clipboard file name.
+            file_name: Some(PLACEHOLDER_FILE.to_owned()),
         }
     }
 
@@ -117,12 +122,11 @@ impl eframe::App for OverlayApp {
                 );
                 crate::wheel::render::render_flyout(ui.painter(), center, radius_outer, active);
 
-                ui.painter().text(
+                crate::wheel::render::render_center_text(
+                    ui.painter(),
                     center,
-                    egui::Align2::CENTER_CENTER,
-                    "CONVERT",
-                    egui::FontId::proportional(18.0),
-                    crate::wheel::render::CENTER_TEXT,
+                    self.file_name.as_deref(),
+                    active,
                 );
             });
     }

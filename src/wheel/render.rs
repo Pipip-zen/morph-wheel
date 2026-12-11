@@ -20,6 +20,9 @@ pub const ICON_COLOR: Color32 = Color32::from_rgb(200, 200, 208);
 pub const FLYOUT_FILL: Color32 = Color32::from_rgb(18, 18, 22);
 pub const FLYOUT_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
 
+/// Longest file-name chip shown under "CONVERT" before truncation.
+pub const MAX_NAME_LEN: usize = 22;
+
 /// Start angle of a slice in degrees. 0 deg = 3 o'clock, y-down screen space.
 /// Slice 0 starts at 12 o'clock (-90 deg), slices run clockwise.
 pub fn slice_start_angle(slice: u8) -> f32 {
@@ -193,6 +196,55 @@ pub fn render_flyout(painter: &egui::Painter, center: Pos2, radius_outer: f32, a
     painter.galley(rect.min + egui::vec2(pad, pad * 0.6), galley, FLYOUT_TEXT);
 }
 
+/// Truncates a file name to `MAX_NAME_LEN` visible chars, keeping the
+/// extension so the user can still tell the source type.
+pub fn short_file_name(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= MAX_NAME_LEN {
+        return name.to_owned();
+    }
+    // Keep the extension when present, ellipsize the stem.
+    let ext_len = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.chars().count() + 1)
+        .filter(|&n| n <= MAX_NAME_LEN / 2)
+        .unwrap_or(0);
+    let stem_budget = MAX_NAME_LEN.saturating_sub(ext_len + 1); // room for '…'
+    let stem: String = chars.iter().take(stem_budget).collect();
+    if ext_len > 0 {
+        let tail: String = chars[chars.len() - ext_len..].iter().collect();
+        format!("{stem}\u{2026}{tail}")
+    } else {
+        format!("{stem}\u{2026}")
+    }
+}
+
+/// Hub text for the wheel.
+/// Hover → the target-format label of the active slice.
+/// Idle → "CONVERT", with the source file name on a second line when known.
+pub fn center_text(file_name: Option<&str>, active: Option<u8>) -> String {
+    if let Some(slice) = active {
+        return SLICE_LABELS[slice as usize].to_owned();
+    }
+    match file_name {
+        Some(name) if !name.is_empty() => format!("CONVERT\n{}", short_file_name(name)),
+        _ => "CONVERT".to_owned(),
+    }
+}
+
+/// Draws the hub text produced by [`center_text`].
+pub fn render_center_text(
+    painter: &egui::Painter,
+    center: Pos2,
+    file_name: Option<&str>,
+    active: Option<u8>,
+) {
+    let text = center_text(file_name, active);
+    let hovering = active.is_some();
+    let id = egui::FontId::proportional(if hovering { 20.0 } else { 18.0 });
+    painter.text(center, egui::Align2::CENTER_CENTER, text, id, CENTER_TEXT);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +315,29 @@ mod tests {
         assert_eq!(SLICE_LABELS[5], "MP4");
         assert_eq!(SLICE_LABELS[6], "GIF");
         assert_eq!(SLICE_LABELS[7], "WEBM");
+    }
+
+    #[test]
+    fn center_text_idle_shows_convert_and_name() {
+        assert_eq!(center_text(None, None), "CONVERT");
+        assert_eq!(center_text(Some("photo.png"), None), "CONVERT\nphoto.png");
+    }
+
+    #[test]
+    fn center_text_hover_shows_target_format() {
+        assert_eq!(center_text(Some("photo.png"), Some(3)), "PDF");
+        assert_eq!(center_text(None, Some(0)), "PNG");
+    }
+
+    #[test]
+    fn short_file_name_truncates_but_keeps_extension() {
+        let long = "a_very_long_descriptive_name_for_a_file.png";
+        let short = short_file_name(long);
+        assert!(short.chars().count() <= MAX_NAME_LEN);
+        assert!(short.ends_with(".png"));
+        assert!(short.contains('\u{2026}'));
+        // Short names pass through untouched.
+        assert_eq!(short_file_name("a.png"), "a.png");
     }
 
     #[test]
