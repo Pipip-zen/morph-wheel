@@ -19,7 +19,8 @@ pub const ICON_COLOR: Color32 = Color32::from_rgb(200, 200, 208);
 pub const FLYOUT_FILL: Color32 = Color32::from_rgb(18, 18, 22);
 pub const FLYOUT_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
 
-/// Longest file-name chip shown under "CONVERT" before truncation.
+/// Last-resort file-name cap in [`short_file_name`], used only when a name is
+/// too wide for the source pill even at the smallest font.
 pub const MAX_NAME_LEN: usize = 22;
 
 /// Start angle of a slice in degrees. 0 deg = 3 o'clock, y-down screen space.
@@ -219,30 +220,60 @@ pub fn short_file_name(name: &str) -> String {
     }
 }
 
-/// Hub text for the wheel.
-/// Hover → the target-format label of the active slice.
-/// Idle → "CONVERT", with the source file name on a second line when known.
-pub fn center_text(file_name: Option<&str>, active: Option<u8>) -> String {
-    if let Some(slice) = active {
-        return SLICE_LABELS[slice as usize].to_owned();
-    }
-    match file_name {
-        Some(name) if !name.is_empty() => format!("CONVERT\n{}", short_file_name(name)),
-        _ => "CONVERT".to_owned(),
+/// Hub text for the wheel: the target-format label while hovering a slice,
+/// otherwise the idle "CONVERT" prompt. The source file name lives in the
+/// pill drawn by [`render_source_name`], not in the hub.
+pub fn center_text(active: Option<u8>) -> String {
+    match active {
+        Some(slice) => SLICE_LABELS[slice as usize].to_owned(),
+        None => "CONVERT".to_owned(),
     }
 }
 
 /// Draws the hub text produced by [`center_text`].
-pub fn render_center_text(
-    painter: &egui::Painter,
-    center: Pos2,
-    file_name: Option<&str>,
-    active: Option<u8>,
-) {
-    let text = center_text(file_name, active);
+pub fn render_center_text(painter: &egui::Painter, center: Pos2, active: Option<u8>) {
+    let text = center_text(active);
     let hovering = active.is_some();
     let id = egui::FontId::proportional(if hovering { 20.0 } else { 18.0 });
     painter.text(center, egui::Align2::CENTER_CENTER, text, id, CENTER_TEXT);
+}
+
+/// Draws the copied source file name as a full pill below the wheel. The whole
+/// name (with extension) is shown so the user can confirm the copy; we only
+/// shrink the font, and truncate as a last resort for pathologically long names.
+pub fn render_source_name(painter: &egui::Painter, screen: egui::Rect, name: &str) {
+    let max_w = screen.width() - 24.0;
+    let mut size = 13.0;
+    let mut galley = painter.layout_no_wrap(
+        name.to_owned(),
+        egui::FontId::proportional(size),
+        FLYOUT_TEXT,
+    );
+    while galley.size().x > max_w && size > 9.0 {
+        size -= 1.0;
+        galley = painter.layout_no_wrap(
+            name.to_owned(),
+            egui::FontId::proportional(size),
+            FLYOUT_TEXT,
+        );
+    }
+    let label = if galley.size().x > max_w {
+        short_file_name(name)
+    } else {
+        name.to_owned()
+    };
+    let galley = painter.layout_no_wrap(label, egui::FontId::proportional(size), FLYOUT_TEXT);
+
+    let pad = egui::vec2(12.0, 6.0);
+    let pill = galley.size() + pad * 2.0;
+    let center = egui::pos2(screen.center().x, screen.max.y - 10.0 - pill.y / 2.0);
+    let rect = egui::Rect::from_center_size(center, pill);
+    painter.rect_filled(
+        rect,
+        8.0,
+        egui::Color32::from_rgba_unmultiplied(18, 18, 22, 235),
+    );
+    painter.galley(rect.min + pad, galley, FLYOUT_TEXT);
 }
 
 #[cfg(test)]
@@ -318,15 +349,14 @@ mod tests {
     }
 
     #[test]
-    fn center_text_idle_shows_convert_and_name() {
-        assert_eq!(center_text(None, None), "CONVERT");
-        assert_eq!(center_text(Some("photo.png"), None), "CONVERT\nphoto.png");
+    fn center_text_idle_is_convert() {
+        assert_eq!(center_text(None), "CONVERT");
     }
 
     #[test]
     fn center_text_hover_shows_target_format() {
-        assert_eq!(center_text(Some("photo.png"), Some(3)), "PDF");
-        assert_eq!(center_text(None, Some(0)), "PNG");
+        assert_eq!(center_text(Some(3)), "PDF");
+        assert_eq!(center_text(Some(0)), "PNG");
     }
 
     #[test]

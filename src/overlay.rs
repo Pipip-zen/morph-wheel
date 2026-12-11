@@ -41,8 +41,15 @@ impl OverlayApp {
                     self.visible = true;
                     // Pull the source file name from the clipboard for the hub label.
                     self.file_name = match crate::clipboard::read_clipboard_file() {
-                        Ok(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()),
-                        Err(_) => None,
+                        Ok(path) => {
+                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                            eprintln!("clipboard: file = {}", path.display());
+                            name
+                        }
+                        Err(e) => {
+                            eprintln!("clipboard: none ({e})");
+                            None
+                        }
                     };
 
                     // rdev reports physical pixels; egui viewport coords are logical
@@ -124,12 +131,11 @@ impl eframe::App for OverlayApp {
                 );
                 crate::wheel::render::render_flyout(ui.painter(), center, radius_outer, active);
 
-                crate::wheel::render::render_center_text(
-                    ui.painter(),
-                    center,
-                    self.file_name.as_deref(),
-                    active,
-                );
+                crate::wheel::render::render_center_text(ui.painter(), center, active);
+
+                if let Some(name) = self.file_name.as_deref() {
+                    crate::wheel::render::render_source_name(ui.painter(), screen, name);
+                }
             });
     }
 }
