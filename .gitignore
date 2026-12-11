@@ -17,3 +17,6 @@ PRD.md
 
 # Local env / secrets
 .env
+
+# Local dev helper (machine-specific paths)
+dev.cmd
