@@ -11,6 +11,7 @@ pub struct OverlayApp {
     rx: Receiver<HookEvent>,
     visible: bool,
     cursor: (f64, f64),
+    center_screen: (f64, f64),
 }
 
 impl OverlayApp {
@@ -19,6 +20,7 @@ impl OverlayApp {
             rx,
             visible: false,
             cursor: (0.0, 0.0),
+            center_screen: (0.0, 0.0),
         }
     }
 
@@ -29,13 +31,22 @@ impl OverlayApp {
                     eprintln!("event: show ({x:.0},{y:.0})");
                     self.cursor = (x, y);
                     self.visible = true;
-                    // Center wheel on cursor.
-                    let pos = egui::pos2(
-                        (x as f32 - WHEEL_SIZE / 2.0).max(0.0),
-                        (y as f32 - WHEEL_SIZE / 2.0).max(0.0),
+                    // Center wheel on cursor, clamped to screen edge.
+                    let origin = (
+                        (x - WHEEL_SIZE as f64 / 2.0).max(0.0),
+                        (y - WHEEL_SIZE as f64 / 2.0).max(0.0),
                     );
+                    // Wheel center in global screen coords (origin + half size).
+                    self.center_screen = (
+                        origin.0 + WHEEL_SIZE as f64 / 2.0,
+                        origin.1 + WHEEL_SIZE as f64 / 2.0,
+                    );
+                    let pos = egui::pos2(origin.0 as f32, origin.1 as f32);
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                }
+                HookEvent::CursorMoved { x, y } => {
+                    self.cursor = (x, y);
                 }
                 HookEvent::Confirm | HookEvent::Cancel => {
                     eprintln!("event: hide");
@@ -70,11 +81,15 @@ impl eframe::App for OverlayApp {
                 ui.painter()
                     .rect_filled(screen, 0.0, crate::wheel::render::BACKDROP_FILL);
 
+                // Active slice from cursor direction relative to wheel center.
+                let active = active_slice(self.center_screen, self.cursor, (radius_inner as f64));
+
                 crate::wheel::render::render_wheel(
                     ui.painter(),
                     center,
                     radius_outer,
                     radius_inner,
+                    active,
                 );
 
                 ui.painter().text(
@@ -86,6 +101,19 @@ impl eframe::App for OverlayApp {
                 );
             });
     }
+}
+
+/// Active slice under global cursor, or None while inside the hub.
+fn active_slice(center: (f64, f64), cursor: (f64, f64), min_dist: f64) -> Option<u8> {
+    let dx = cursor.0 - center.0;
+    let dy = cursor.1 - center.1;
+    if (dx * dx + dy * dy).sqrt() < min_dist {
+        return None;
+    }
+    Some(crate::wheel::render::slice_index_at(
+        egui::pos2(center.0 as f32, center.1 as f32),
+        egui::pos2(cursor.0 as f32, cursor.1 as f32),
+    ))
 }
 
 /// Window options: transparent, frameless, always-on-top, non-activating.
@@ -108,4 +136,35 @@ pub fn run(rx: Receiver<HookEvent>) -> eframe::Result {
         window_options(),
         Box::new(|_cc| Ok(Box::new(OverlayApp::new(rx)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_slice_none_inside_hub() {
+        let c = (500.0, 500.0);
+        assert_eq!(active_slice(c, (500.0, 500.0), 100.0), None);
+        assert_eq!(active_slice(c, (510.0, 500.0), 100.0), None);
+    }
+
+    #[test]
+    fn active_slice_follows_cursor_around_wheel() {
+        let c = (500.0, 500.0);
+        let radius = 200.0;
+        // Clockwise from 12 o'clock: 0=up, 45=up-right, 90=right.
+        let at = |deg: f64| {
+            let r = deg.to_radians();
+            (c.0 + radius * r.sin(), c.1 - radius * r.cos())
+        };
+        // 12 o'clock = slice 0, clockwise.
+        assert_eq!(active_slice(c, at(0.0), 100.0), Some(0));
+        assert_eq!(active_slice(c, at(45.0), 100.0), Some(1));
+        assert_eq!(active_slice(c, at(90.0), 100.0), Some(2));
+        assert_eq!(active_slice(c, at(180.0), 100.0), Some(4));
+        assert_eq!(active_slice(c, at(270.0), 100.0), Some(6));
+        // 315 deg = slice 7 (up-left).
+        assert_eq!(active_slice(c, at(315.0), 100.0), Some(7));
+    }
 }

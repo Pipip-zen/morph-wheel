@@ -20,6 +20,8 @@ pub enum HookEvent {
     Confirm,
     /// Esc pressed while wheel visible: cancel gesture.
     Cancel,
+    /// Global cursor moved while wheel visible; screen coords.
+    CursorMoved { x: f64, y: f64 },
 }
 
 /// Tracks press/hold/release and cursor position.
@@ -58,6 +60,9 @@ pub fn spawn_hook(tx: Sender<HookEvent>) -> std::thread::JoinHandle<()> {
                 EventType::MouseMove { x, y } => {
                     if let Ok(mut t) = state.lock() {
                         t.set_cursor(x, y);
+                        if t.shown {
+                            let _ = tx.send(HookEvent::CursorMoved { x, y });
+                        }
                     }
                 }
                 EventType::ButtonPress(MIDDLE_BUTTON) => {

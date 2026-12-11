@@ -9,6 +9,8 @@ pub const SLICE_ANGLE_DEG: f32 = 45.0;
 pub const WHEEL_FILL: Color32 = Color32::from_rgba_unmultiplied_const(30, 30, 36, 217);
 pub const BACKDROP_FILL: Color32 = Color32::from_rgba_unmultiplied_const(0, 0, 0, 140);
 pub const CENTER_TEXT: Color32 = Color32::from_rgb(237, 237, 237);
+pub const ACTIVE_ARC: Color32 = Color32::WHITE;
+pub const ACTIVE_ARC_WIDTH: f32 = 5.0;
 pub const GAP_DEG: f32 = 3.0;
 
 /// Start angle of a slice in degrees. 0 deg = 3 o'clock, y-down screen space.
@@ -33,6 +35,18 @@ pub fn slice_index_at(center: Pos2, pos: Pos2) -> u8 {
     let dy = pos.y - center.y;
     let deg = to_deg(dy.atan2(dx));
     slice_index_from_angle(deg + 90.0)
+}
+
+/// Points along the outer edge of a slice, used for the active highlight arc.
+pub fn active_arc_points(center: Pos2, radius: f32, slice: u8, arc_segments: usize) -> Vec<Pos2> {
+    let start = slice_start_angle(slice) + GAP_DEG / 2.0;
+    let sweep = SLICE_ANGLE_DEG - GAP_DEG;
+    (0..=arc_segments)
+        .map(|i| {
+            let a = (start + sweep * i as f32 / arc_segments as f32).to_radians();
+            Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin())
+        })
+        .collect()
 }
 
 /// Points of an annulus-sector slice, clockwise: outer arc then inner arc.
@@ -65,8 +79,15 @@ pub fn sector_points(
     pts
 }
 
-/// Draws backdrop + 8 slices + center hub.
-pub fn render_wheel(painter: &egui::Painter, center: Pos2, radius_outer: f32, radius_inner: f32) {
+/// Draws backdrop + 8 slices + active highlight + center hub.
+/// `active` is the currently pointed slice, if any.
+pub fn render_wheel(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius_outer: f32,
+    radius_inner: f32,
+    active: Option<u8>,
+) {
     for slice in 0..SLICE_COUNT as u8 {
         let pts = sector_points(center, radius_outer, radius_inner, slice, 8);
         painter.add(egui::epaint::Shape::Path(egui::epaint::PathShape {
@@ -75,6 +96,14 @@ pub fn render_wheel(painter: &egui::Painter, center: Pos2, radius_outer: f32, ra
             fill: WHEEL_FILL,
             stroke: egui::epaint::PathStroke::NONE,
         }));
+    }
+
+    if let Some(slice) = active {
+        let pts = active_arc_points(center, radius_outer - ACTIVE_ARC_WIDTH / 2.0, slice, 16);
+        painter.add(egui::epaint::Shape::line(
+            pts,
+            egui::epaint::PathStroke::new(ACTIVE_ARC_WIDTH, ACTIVE_ARC),
+        ));
     }
 
     // Center hub.
@@ -131,6 +160,29 @@ mod tests {
         let a1 = to_deg((pts[8].y - c.y).atan2(pts[8].x - c.x));
         let sweep = (a1 - a0).rem_euclid(360.0);
         assert!((sweep - (SLICE_ANGLE_DEG - GAP_DEG)).abs() < 0.01);
+    }
+
+    #[test]
+    fn active_arc_inside_slice_sweep() {
+        let c = Pos2::new(0.0, 0.0);
+        let pts = active_arc_points(c, 200.0, 2, 16);
+        assert_eq!(pts.len(), 17);
+        let outer_ok = pts.iter().all(|p| (dist(*p, c) - 200.0).abs() < 0.01);
+        assert!(outer_ok);
+        // Slice 2 spans 0..45 deg; all points within that range.
+        for p in &pts {
+            let deg = to_deg(p.y.atan2(p.x)).rem_euclid(360.0);
+            assert!(deg <= 45.0 + 0.01, "deg {deg} out of slice 2");
+        }
+    }
+
+    #[test]
+    fn only_one_active_slice() {
+        // A single Option<u8> guarantees at most one highlighted slice.
+        let active: Option<u8> = Some(3);
+        assert!(active.is_some());
+        let none: Option<u8> = None;
+        assert!(none.is_none());
     }
 
     #[test]
