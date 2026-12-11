@@ -63,27 +63,18 @@ impl eframe::App for OverlayApp {
             .show(ctx, |ui| {
                 let screen = ui.max_rect();
                 let center = screen.center();
-                let radius = WHEEL_SIZE.min(screen.width().min(screen.height())) * 0.45;
+                let radius_outer = screen.width().min(screen.height()) * 0.42;
+                let radius_inner = radius_outer * 0.45;
 
-                // Backdrop dim.
-                ui.painter().circle_filled(
+                // Backdrop dim over whole surface (PRD: #000 @ ~55%).
+                ui.painter()
+                    .rect_filled(screen, 0.0, crate::wheel::render::BACKDROP_FILL);
+
+                crate::wheel::render::render_wheel(
+                    ui.painter(),
                     center,
-                    radius * 1.15,
-                    egui::Color32::from_rgba_unmultiplied(0, 0, 0, 140),
-                );
-
-                // Wheel body.
-                ui.painter().circle_filled(
-                    center,
-                    radius,
-                    egui::Color32::from_rgba_unmultiplied(30, 30, 36, 217),
-                );
-
-                // Placeholder: single slice marker (real slices in E1).
-                ui.painter().circle_filled(
-                    center + egui::vec2(0.0, -radius * 0.6),
-                    18.0,
-                    egui::Color32::WHITE,
+                    radius_outer,
+                    radius_inner,
                 );
 
                 ui.painter().text(
@@ -91,7 +82,7 @@ impl eframe::App for OverlayApp {
                     egui::Align2::CENTER_CENTER,
                     "CONVERT",
                     egui::FontId::proportional(18.0),
-                    egui::Color32::from_rgb(237, 237, 237),
+                    crate::wheel::render::CENTER_TEXT,
                 );
             });
     }
