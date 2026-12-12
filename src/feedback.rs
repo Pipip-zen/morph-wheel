@@ -82,13 +82,6 @@ impl Toast {
     }
 }
 
-/// Reveals `path` in the OS file manager (Explorer on Windows). E4-T02.
-pub fn reveal(path: &std::path::Path) {
-    if let Err(e) = opener::reveal(path) {
-        eprintln!("reveal failed: {e}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

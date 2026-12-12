@@ -10,6 +10,35 @@ use std::process::Command;
 
 use super::ConvertError;
 
+/// Candidate `soffice.exe` locations when it is not on PATH (installer default).
+const SOFFICE_CANDIDATES: &[&str] = &[
+    "C:/Program Files/LibreOffice/program/soffice.exe",
+    "C:/Program Files (x86)/LibreOffice/program/soffice.exe",
+];
+
+/// Resolves the `soffice` binary: `MORPH_SOFFICE` env, known install paths, then
+/// bare name (relying on PATH).
+fn soffice_binary() -> PathBuf {
+    if let Some(p) = std::env::var_os("MORPH_SOFFICE") {
+        return PathBuf::from(p);
+    }
+    for candidate in SOFFICE_CANDIDATES {
+        if Path::new(candidate).exists() {
+            return PathBuf::from(candidate);
+        }
+    }
+    PathBuf::from("soffice")
+}
+
+/// A per-conversion LibreOffice user profile dir, so running instances don't
+/// lock the default profile and break headless conversion.
+fn user_profile_arg() -> String {
+    let dir = std::env::temp_dir().join("morph_lo_profile");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.to_string_lossy().replace('\\', "/");
+    format!("-env:UserInstallation=file:///{path}")
+}
+
 /// Source formats we refuse to turn into `pptx` (poor fidelity, per spec).
 fn is_ppt_target(ext: &str) -> bool {
     matches!(ext, "ppt" | "pptx")
@@ -30,7 +59,10 @@ pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
         .unwrap_or_else(|| PathBuf::from("."));
 
     let args = build_args(src, &out_dir, ext);
-    let result = Command::new("soffice").args(&args).output();
+    let result = Command::new(soffice_binary())
+        .arg(user_profile_arg())
+        .args(&args)
+        .output();
 
     let output = match result {
         Ok(o) => o,

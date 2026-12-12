@@ -195,7 +195,9 @@ impl OverlayApp {
                     self.processing = false;
                     self.working_label = None;
                     self.toast.ok(format!("{target} selesai"));
-                    crate::feedback::reveal(&path);
+                    // No auto-reveal: output lands next to the source, no new
+                    // Explorer window pops up.
+                    let _ = path;
                 }
                 JobStatus::Error { target, message } => {
                     eprintln!("error: {target}: {message}");
