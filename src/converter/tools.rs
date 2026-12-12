@@ -16,9 +16,11 @@ use super::ConvertError;
 const FFMPEG_URL: &str =
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
 
-/// LibreOffice Windows MSI. Bump when a newer stable line is pinned.
+/// LibreOffice Windows MSI. Must track the current `stable/` release: only the
+/// latest lives there, older versions get dropped from the mirror. Bump when it
+/// moves (see https://download.documentfoundation.org/libreoffice/stable/).
 const LIBREOFFICE_URL: &str =
-    "https://download.documentfoundation.org/libreoffice/stable/25.2.5/win/x86_64/LibreOffice_25.2.5_Win_x86-64.msi";
+    "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi";
 
 /// Root folder for provisioned tools.
 pub fn tools_dir() -> PathBuf {
