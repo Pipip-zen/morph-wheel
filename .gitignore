@@ -1,6 +1,9 @@
 # Rust
 /target
 
+# Portable bundle output
+/dist
+
 # IDE / editor
 .idea/
 .vscode/

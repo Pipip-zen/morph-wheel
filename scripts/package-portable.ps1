@@ -20,10 +20,14 @@ $LIBREOFFICE_URL = "https://download.documentfoundation.org/libreoffice/stable/2
 
 function Get-File($url, $dest) {
     Write-Host "   downloading $url"
-    curl.exe -L --fail --silent --show-error -o $dest $url
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dest)) {
-        throw "download failed (exit $LASTEXITCODE): $url"
+    # Mirror connections reset intermittently; retry and resume (`-C -`).
+    for ($i = 1; $i -le 8; $i++) {
+        curl.exe -L --fail --silent --show-error -C - -o $dest $url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $dest)) { return }
+        Write-Host "   attempt $i failed (exit $LASTEXITCODE); retrying/resuming..."
+        Start-Sleep -Seconds 3
     }
+    throw "download failed after retries: $url"
 }
 
 Write-Host "== building release =="

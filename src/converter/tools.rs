@@ -95,22 +95,29 @@ fn find_file(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
 }
 
 fn curl_download(url: &str, dest: &Path) -> Result<(), ConvertError> {
-    let status = Command::new("curl")
-        .args(["-L", "--fail", "--silent", "--show-error", "-o"])
-        .arg(dest)
-        .arg(url)
-        .status()
-        .map_err(|e| ConvertError::Failed {
-            engine: "download",
-            message: format!("curl unavailable: {e}"),
-        })?;
-    if !status.success() {
-        return Err(ConvertError::Failed {
-            engine: "download",
-            message: format!("failed to download {url}"),
-        });
+    // Mirror connections reset intermittently; retry a few times, resuming any
+    // partial file (`-C -`) so a dropped transfer picks up where it left off.
+    let mut last = String::new();
+    for attempt in 1..=5 {
+        let status = Command::new("curl")
+            .args(["-L", "--fail", "--silent", "--show-error", "-C", "-", "-o"])
+            .arg(dest)
+            .arg(url)
+            .status()
+            .map_err(|e| ConvertError::Failed {
+                engine: "download",
+                message: format!("curl unavailable: {e}"),
+            })?;
+        if status.success() {
+            return Ok(());
+        }
+        last = format!("attempt {attempt} failed");
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
-    Ok(())
+    Err(ConvertError::Failed {
+        engine: "download",
+        message: format!("failed to download {url} ({last})"),
+    })
 }
 
 /// Ensures `ffmpeg.exe` is available, downloading + extracting on first use.
