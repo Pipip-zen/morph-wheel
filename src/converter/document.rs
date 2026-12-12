@@ -16,27 +16,14 @@ const SOFFICE_CANDIDATES: &[&str] = &[
     "C:/Program Files (x86)/LibreOffice/program/soffice.exe",
 ];
 
-/// Resolves the `soffice` binary: `MORPH_SOFFICE` env, known install paths, then
-/// bare name (relying on PATH).
+/// Resolves the `soffice` binary: `MORPH_SOFFICE` env, a portable bundle next to
+/// the app or a provisioned install, known install paths, then bare name.
 fn soffice_binary() -> PathBuf {
     if let Some(p) = std::env::var_os("MORPH_SOFFICE") {
         return PathBuf::from(p);
     }
-    // Plug-and-play: a portable LibreOffice dropped next to the app wins.
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-    {
-        for rel in [
-            "LibreOffice/program/soffice.exe",
-            "libreoffice/program/soffice.exe",
-            "soffice.exe",
-        ] {
-            let candidate = dir.join(rel);
-            if candidate.exists() {
-                return candidate;
-            }
-        }
+    if let Some(p) = super::tools::locate("soffice.exe") {
+        return p;
     }
     for candidate in SOFFICE_CANDIDATES {
         if Path::new(candidate).exists() {

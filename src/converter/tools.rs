@@ -30,6 +30,36 @@ pub fn tools_dir() -> PathBuf {
     dir
 }
 
+/// Directory of the running executable: the root of a portable bundle.
+pub fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
+
+/// Locates a provisioned tool `name` (e.g. `ffmpeg.exe`, `soffice.exe`).
+///
+/// Search order keeps the app portable: a tool bundled next to the executable
+/// (including the PortableApps `LibreOfficePortable` layout) wins, then the
+/// auto-provisioned tools dir. Returns `None` so callers can fall back to PATH.
+pub fn locate(name: &str) -> Option<PathBuf> {
+    if let Some(dir) = exe_dir() {
+        for rel in [
+            name.to_string(),
+            format!("tools/{name}"),
+            format!("LibreOffice/program/{name}"),
+            format!("libreoffice/program/{name}"),
+            format!("LibreOfficePortable/App/libreoffice/program/{name}"),
+        ] {
+            let candidate = dir.join(rel);
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    find_file(&tools_dir(), name, 8)
+}
+
 /// Depth-limited recursive search for a file name under `dir`.
 fn find_file(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     if depth == 0 {

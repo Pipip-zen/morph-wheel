@@ -9,18 +9,10 @@ use std::process::Command;
 
 use super::ConvertError;
 
-/// Resolves FFmpeg: `ffmpeg.exe` next to the app (bundled) first, then PATH.
+/// Resolves FFmpeg: a portable bundle (next to the exe) or the provisioned
+/// tools dir first, then PATH.
 fn ffmpeg_binary() -> PathBuf {
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-    {
-        let bundled = dir.join("ffmpeg.exe");
-        if bundled.exists() {
-            return bundled;
-        }
-    }
-    PathBuf::from("ffmpeg")
+    super::tools::locate("ffmpeg.exe").unwrap_or_else(|| PathBuf::from("ffmpeg"))
 }
 
 /// Builds FFmpeg args for `src` → `out`, overwriting any stale partial output.
