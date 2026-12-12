@@ -132,8 +132,9 @@ const IMAGE_TARGETS: &[Target] = &[
 /// Word-processing documents can reach every other word-processing format.
 const WORD_DOC_TARGETS: &[Target] = &[TARGET_PDF, TARGET_DOCX, TARGET_ODT, TARGET_RTF, TARGET_TXT];
 
-/// PDF keeps only lossless-ish text export; PDF->PPT is intentionally absent.
-const PDF_TARGETS: &[Target] = &[TARGET_DOCX, TARGET_TXT, TARGET_ODT];
+/// PDF only yields text: LibreOffice (Draw importer) can't export PDF to Writer
+/// formats like DOCX/ODT, so those are intentionally absent.
+const PDF_TARGETS: &[Target] = &[TARGET_TXT];
 
 const AUDIO_TARGETS: &[Target] = &[TARGET_MP3, TARGET_WAV, TARGET_FLAC, TARGET_AAC, TARGET_OGG];
 
@@ -223,11 +224,14 @@ mod tests {
     }
 
     #[test]
-    fn pdf_offers_docx_but_not_ppt() {
+    fn pdf_offers_text_only() {
         let t = exts(&kind(Category::Document, "pdf"));
-        assert!(t.contains(&"docx"));
+        assert_eq!(t, vec!["txt"], "pdf should offer only txt, got {t:?}");
+        assert!(
+            !t.contains(&"docx"),
+            "pdf -> docx is unsupported (no filter)"
+        );
         assert!(!t.contains(&"pptx"), "pdf -> pptx must not be offered");
-        assert!(!t.contains(&"png"), "pdf -> image must not be offered");
     }
 
     #[test]

@@ -11,6 +11,7 @@ rdev = "0.5"
 arboard = "3"
 infer = "0.19"
 image = "0.25"
+pdf-extract = "0.7"
 serde = { version = "1", features = ["derive"] }
 ron = "0.11"
 

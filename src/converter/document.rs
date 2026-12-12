@@ -1,9 +1,12 @@
 //! Document engine wrapper via LibreOffice headless. E3-T06.
 //!
-//! Handles word-processing documents and PDF (PDF→DOCX/TXT, DOCX→PDF, PPTX→PDF)
-//! by shelling out to `soffice`. LibreOffice names its own output after the
-//! source stem, so we convert into the target directory then rename to the
-//! conflict-free name the dispatcher picked.
+//! Handles word-processing documents (DOCX→PDF, PPTX→PDF, etc.) by shelling out
+//! to `soffice`. LibreOffice names its own output after the source stem, so we
+//! convert into the target directory then rename to the conflict-free name the
+//! dispatcher picked.
+//!
+//! PDF is special: LibreOffice imports it as graphics (Draw) and has no text
+//! export filter, so PDF→TXT uses a pure-Rust text extractor instead of soffice.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -47,12 +50,36 @@ fn is_ppt_target(ext: &str) -> bool {
     matches!(ext, "ppt" | "pptx")
 }
 
+/// Whether `src` is a PDF (by extension).
+fn is_pdf(src: &Path) -> bool {
+    src.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false)
+}
+
+/// Extracts a PDF's text layer into `out` (UTF-8).
+fn pdf_to_text(src: &Path, out: &Path) -> Result<(), ConvertError> {
+    let bytes = std::fs::read(src).map_err(ConvertError::Io)?;
+    let text = pdf_extract::extract_text_from_mem(&bytes).map_err(|e| ConvertError::Failed {
+        engine: "PDF",
+        message: e.to_string(),
+    })?;
+    std::fs::write(out, text).map_err(ConvertError::Io)?;
+    Ok(())
+}
+
 /// Converts `src` into `out` (extension `ext`) using LibreOffice headless.
 pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
     if is_ppt_target(ext) {
         return Err(ConvertError::Unsupported(
             "PDF → PPTX is not supported (use PPTX → PDF instead)".into(),
         ));
+    }
+
+    // LibreOffice can't extract PDF text; do it directly.
+    if ext.eq_ignore_ascii_case("txt") && is_pdf(src) {
+        return pdf_to_text(src, out);
     }
 
     let out_dir = out
