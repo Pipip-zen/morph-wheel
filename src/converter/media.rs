@@ -4,10 +4,24 @@
 //! export GIF. The dispatcher runs this off the UI thread; failures surface as
 //! structured errors carrying FFmpeg's stderr.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::ConvertError;
+
+/// Resolves FFmpeg: `ffmpeg.exe` next to the app (bundled) first, then PATH.
+fn ffmpeg_binary() -> PathBuf {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        let bundled = dir.join("ffmpeg.exe");
+        if bundled.exists() {
+            return bundled;
+        }
+    }
+    PathBuf::from("ffmpeg")
+}
 
 /// Builds FFmpeg args for `src` → `out`, overwriting any stale partial output.
 pub fn build_args(src: &Path, out: &Path) -> Vec<String> {
@@ -22,7 +36,7 @@ pub fn build_args(src: &Path, out: &Path) -> Vec<String> {
 /// Transcodes `src` into `out` using FFmpeg.
 pub fn convert(src: &Path, out: &Path) -> Result<(), ConvertError> {
     let args = build_args(src, out);
-    let result = Command::new("ffmpeg").args(&args).output();
+    let result = Command::new(ffmpeg_binary()).args(&args).output();
 
     let output = match result {
         Ok(o) => o,

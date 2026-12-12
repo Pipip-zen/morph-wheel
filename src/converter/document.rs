@@ -22,6 +22,22 @@ fn soffice_binary() -> PathBuf {
     if let Some(p) = std::env::var_os("MORPH_SOFFICE") {
         return PathBuf::from(p);
     }
+    // Plug-and-play: a portable LibreOffice dropped next to the app wins.
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        for rel in [
+            "LibreOffice/program/soffice.exe",
+            "libreoffice/program/soffice.exe",
+            "soffice.exe",
+        ] {
+            let candidate = dir.join(rel);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
     for candidate in SOFFICE_CANDIDATES {
         if Path::new(candidate).exists() {
             return PathBuf::from(candidate);
