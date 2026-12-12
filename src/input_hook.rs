@@ -157,8 +157,10 @@ mod tests {
 
     #[test]
     fn press_then_release_measures_hold() {
-        let mut t = HoldTrack::default();
-        t.pressed_at = Some(Instant::now());
+        let mut t = HoldTrack {
+            pressed_at: Some(Instant::now()),
+            ..Default::default()
+        };
         std::thread::sleep(Duration::from_millis(5));
         let hold = t.on_release();
         assert!(hold.is_some());
@@ -167,8 +169,10 @@ mod tests {
 
     #[test]
     fn second_release_after_one_press_returns_none() {
-        let mut t = HoldTrack::default();
-        t.pressed_at = Some(Instant::now());
+        let mut t = HoldTrack {
+            pressed_at: Some(Instant::now()),
+            ..Default::default()
+        };
         let _ = t.on_release();
         assert!(t.on_release().is_none());
     }
