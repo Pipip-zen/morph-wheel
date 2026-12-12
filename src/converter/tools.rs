@@ -56,6 +56,10 @@ pub fn locate(name: &str) -> Option<PathBuf> {
                 return Some(candidate);
             }
         }
+        // A bundled tools dir beside the exe (any nested layout).
+        if let Some(found) = find_file(&dir.join("tools"), name, 8) {
+            return Some(found);
+        }
     }
     find_file(&tools_dir(), name, 8)
 }
