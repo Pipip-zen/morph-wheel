@@ -74,29 +74,14 @@ pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let args = build_args(src, &out_dir, ext);
-    let result = Command::new(soffice_binary())
-        .arg(user_profile_arg())
-        .args(&args)
-        .output();
-
-    let output = match result {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ConvertError::ToolMissing {
-                tool: "LibreOffice (soffice)",
-                hint: "Install LibreOffice and ensure `soffice` is on PATH \
-                       (https://www.libreoffice.org/download/).",
-            });
+    let mut args = build_args(src, &out_dir, ext);
+    args.insert(0, user_profile_arg());
+    match spawn(&soffice_binary(), &args) {
+        Err(ConvertError::ToolMissing { .. }) => {
+            let bin = super::tools::ensure_soffice()?;
+            spawn(&bin, &args)?;
         }
-        Err(e) => return Err(ConvertError::Io(e)),
-    };
-
-    if !output.status.success() {
-        return Err(ConvertError::Failed {
-            engine: "LibreOffice",
-            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
+        other => other?,
     }
 
     // LibreOffice writes `{src_stem}.{ext}` into `--outdir`; move it to `out`.
@@ -114,6 +99,27 @@ pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
         std::fs::remove_file(out).map_err(ConvertError::Io)?;
     }
     std::fs::rename(&produced, out).map_err(ConvertError::Io)?;
+    Ok(())
+}
+
+/// Runs `soffice` with `args`, mapping spawn/exit failures to structured errors.
+fn spawn(bin: &Path, args: &[String]) -> Result<(), ConvertError> {
+    let output = match Command::new(bin).args(args).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ConvertError::ToolMissing {
+                tool: "LibreOffice (soffice)",
+                hint: "Install LibreOffice or let Morph download it automatically.",
+            });
+        }
+        Err(e) => return Err(ConvertError::Io(e)),
+    };
+    if !output.status.success() {
+        return Err(ConvertError::Failed {
+            engine: "LibreOffice",
+            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
+    }
     Ok(())
 }
 

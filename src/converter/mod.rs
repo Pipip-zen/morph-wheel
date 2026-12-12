@@ -9,6 +9,7 @@ pub mod image;
 pub mod media;
 pub mod output;
 pub mod targets;
+pub mod tools;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;

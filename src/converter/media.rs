@@ -36,31 +36,41 @@ pub fn build_args(src: &Path, out: &Path) -> Vec<String> {
 /// Transcodes `src` into `out` using FFmpeg.
 pub fn convert(src: &Path, out: &Path) -> Result<(), ConvertError> {
     let args = build_args(src, out);
-    let result = Command::new(ffmpeg_binary()).args(&args).output();
 
-    let output = match result {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ConvertError::ToolMissing {
-                tool: "FFmpeg",
-                hint: "Install FFmpeg and ensure `ffmpeg` is on PATH \
-                       (https://ffmpeg.org/download.html).",
-            });
+    match run(&ffmpeg_binary(), &args) {
+        // Not installed: provision it on demand, then retry once.
+        Err(ConvertError::ToolMissing { .. }) => {
+            let bin = super::tools::ensure_ffmpeg()?;
+            run(&bin, &args)?;
         }
-        Err(e) => return Err(ConvertError::Io(e)),
-    };
-
-    if !output.status.success() {
-        return Err(ConvertError::Failed {
-            engine: "FFmpeg",
-            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
+        other => other?,
     }
 
     if !out.exists() {
         return Err(ConvertError::Failed {
             engine: "FFmpeg",
             message: "engine reported success but produced no output file".into(),
+        });
+    }
+    Ok(())
+}
+
+/// Runs FFmpeg with `args`, mapping spawn/exit failures to structured errors.
+fn run(bin: &Path, args: &[String]) -> Result<(), ConvertError> {
+    let output = match Command::new(bin).args(args).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ConvertError::ToolMissing {
+                tool: "FFmpeg",
+                hint: "Install FFmpeg or let Morph download it automatically.",
+            });
+        }
+        Err(e) => return Err(ConvertError::Io(e)),
+    };
+    if !output.status.success() {
+        return Err(ConvertError::Failed {
+            engine: "FFmpeg",
+            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         });
     }
     Ok(())
