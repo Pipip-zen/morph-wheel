@@ -1,79 +1,93 @@
 //! Image engine wrapper. E3-T01.
 //!
-//! Shells out to ImageMagick (`magick`) for raster conversions and image→PDF.
-//! We never implement codecs ourselves; the external tool does the work and we
-//! translate its failures into structured errors.
+//! Pure-Rust raster conversion via the `image` crate, so common formats work
+//! without an external binary. Image→PDF is routed to the document engine
+//! (LibreOffice) by the dispatcher, never here.
 
 use std::path::Path;
-use std::process::Command;
 
 use super::ConvertError;
 
-/// Builds the `magick` argument list for `src` → `out`.
-///
-/// Kept pure so it can be unit tested without the binary installed.
-pub fn build_args(src: &Path, out: &Path) -> Vec<String> {
-    vec![
-        src.to_string_lossy().into_owned(),
-        out.to_string_lossy().into_owned(),
-    ]
+/// Maps an output extension to an `image` format.
+fn format_for(ext: &str) -> Option<image::ImageFormat> {
+    image::ImageFormat::from_extension(ext)
 }
 
-/// Converts `src` into `out` using ImageMagick.
+/// Converts `src` into `out`, choosing the encoding from `out`'s extension.
 pub fn convert(src: &Path, out: &Path) -> Result<(), ConvertError> {
-    let args = build_args(src, out);
-    let result = Command::new("magick").args(&args).output();
+    let ext = out
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let format = format_for(&ext)
+        .ok_or_else(|| ConvertError::Unsupported(format!("no image encoder for .{ext}")))?;
 
-    let output = match result {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ConvertError::ToolMissing {
-                tool: "ImageMagick (magick)",
-                hint: "Install ImageMagick and ensure `magick` is on PATH \
-                       (https://imagemagick.org/script/download.php#windows).",
-            });
-        }
-        Err(e) => return Err(ConvertError::Io(e)),
-    };
+    let img = image::open(src).map_err(|e| ConvertError::Failed {
+        engine: "image",
+        message: e.to_string(),
+    })?;
 
-    if !output.status.success() {
-        return Err(ConvertError::Failed {
-            engine: "ImageMagick",
-            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
-    }
+    img.save_with_format(out, format)
+        .map_err(|e| ConvertError::Failed {
+            engine: "image",
+            message: e.to_string(),
+        })?;
 
-    if !out.exists() {
-        return Err(ConvertError::Failed {
-            engine: "ImageMagick",
-            message: "engine reported success but produced no output file".into(),
-        });
-    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{Rgba, RgbaImage};
     use std::path::PathBuf;
 
-    #[test]
-    fn args_are_src_then_out() {
-        let args = build_args(Path::new("a.png"), Path::new("a_converted.jpg"));
-        assert_eq!(
-            args,
-            vec!["a.png".to_string(), "a_converted.jpg".to_string()]
-        );
+    fn temp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(name)
+    }
+
+    fn write_sample_png(path: &Path) {
+        let mut img = RgbaImage::new(4, 4);
+        for x in 0..4 {
+            for y in 0..4 {
+                img.put_pixel(x, y, Rgba([x as u8 * 60, y as u8 * 60, 128, 255]));
+            }
+        }
+        img.save(path).expect("write sample png");
     }
 
     #[test]
-    fn missing_tool_is_structured_error() {
-        // A path that will never exist as an executable.
-        let missing = PathBuf::from("definitely-not-a-real-tool-xyz");
-        let err = Command::new(&missing)
-            .arg("--version")
-            .output()
-            .unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    fn converts_png_to_jpg_bitmap_and_tiff() {
+        let dir = std::env::temp_dir().join("morph_img_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("sample.png");
+        write_sample_png(&src);
+
+        for ext in ["jpg", "bmp", "tiff", "webp"] {
+            let out = dir.join(format!("sample_out.{ext}"));
+            convert(&src, &out).unwrap_or_else(|e| panic!("png→{ext} failed: {e}"));
+            assert!(out.exists(), "png→{ext} produced no file");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_target_extension_is_unsupported() {
+        let src = temp("morph_img_unknown_src.png");
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, Rgba([1, 2, 3, 255]));
+        img.save(&src).unwrap();
+        let out = temp("morph_img_unknown_out.zzz");
+        let err = convert(&src, &out).unwrap_err();
+        let _ = std::fs::remove_file(&src);
+        assert!(matches!(err, ConvertError::Unsupported(_)));
+    }
+
+    #[test]
+    fn missing_source_is_failed_error() {
+        let out = temp("morph_img_missing_out.png");
+        let err = convert(&temp("morph_no_such_source_xyz.png"), &out).unwrap_err();
+        assert!(matches!(err, ConvertError::Failed { .. }));
     }
 }
