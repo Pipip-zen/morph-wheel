@@ -12,7 +12,7 @@ Hold mouse → aim → release → file ter-convert
 - Wheel kontekstual: slice mengikuti kategori file sumber (image, document, PDF, audio, video)
 - Sumber file dari clipboard (copy file → gesture → hasil)
 - Deteksi tipe via magic bytes; file tak dikenal menampilkan pesan, bukan wheel
-- Konversi image pure-Rust (`image`), media via FFmpeg, dokumen/PDF via LibreOffice
+- Konversi image pure-Rust (`image`), media via FFmpeg, dokumen via Microsoft Word (COM)
 - Output di folder yang sama dengan file sumber, nama `{stem}_converted.{ext}`, anti-overwrite `(n)`
 - Feedback status di hub + toast error/sukses
 - Config `config.ron` di samping executable
@@ -20,7 +20,7 @@ Hold mouse → aim → release → file ter-convert
 
 ## Status
 
-MVP berjalan. Lihat [TASK.md](TASK.md) untuk task board dan progres. Verifikasi live media/dokumen butuh FFmpeg/LibreOffice terpasang.
+MVP berjalan. Lihat [TASK.md](TASK.md) untuk task board dan progres. Verifikasi live media butuh FFmpeg; konversi dokumen butuh Microsoft Word terpasang.
 
 ## Build
 
@@ -39,18 +39,19 @@ Morph tidak mengunduh apa pun saat runtime. Pasang tool yang dibutuhkan, lalu ta
 | Tool | Dipakai untuk | Contoh lokasi |
 |---|---|---|
 | `ffmpeg.exe` | audio/video (MP3, WAV, FLAC, AAC, OGG, MP4, WEBM, GIF) | `tools/ffmpeg.exe` |
-| `soffice.exe` | dokumen & PDF (DOCX, ODT, RTF, TXT, PPTX, PDF) | `tools/LibreOffice/program/soffice.exe` |
+| Microsoft Word (Office) | dokumen (DOCX, ODT, RTF, TXT → PDF/DOCX/ODT/RTF/TXT) | install Office; dideteksi via registry/PATH |
 
-Verifikasi unduhan manual dengan SHA-256 sebelum dipakai:
+Word tidak bisa dibundel — pasang Microsoft Office di mesin. PDF → TXT tidak butuh tool apa pun (pure Rust).
+
+Verifikasi unduhan manual FFmpeg dengan SHA-256 sebelum dipakai:
 
 ```powershell
 Get-FileHash .\ffmpeg.zip -Algorithm SHA256
-Get-FileHash .\LibreOffice.msi -Algorithm SHA256
 ```
 
-Bandingkan hash dengan yang dipublikasikan di situs resmi masing-masing proyek. Jangan jalankan binary dari sumber yang tidak diverifikasi.
+Bandingkan hash dengan yang dipublikasikan di situs resmi. Jangan jalankan binary dari sumber yang tidak diverifikasi.
 
-Bila tool tidak ditemukan, Morph menampilkan error yang menyebut tool dan lokasi yang dicari, bukan crash.
+Bila tool tidak ditemukan, Morph menyembunyikan slice yang membutuhkannya dan menampilkan pesan di hub (mis. "Butuh Microsoft Word untuk konversi ini"), bukan crash.
 
 ## Penggunaan
 
@@ -71,10 +72,10 @@ File `config.ron` dibuat otomatis di samping executable saat pertama jalan. Cont
     trigger_hold_ms: 150,
     trigger_button: Middle,
     slices: (
-        image: ["png", "jpg", "webp", "tiff", "bmp", "pdf"],
+        image: ["png", "jpg", "webp", "tiff", "bmp"],
         document: ["pdf", "docx", "odt", "rtf", "txt"],
-        pdf: ["txt", "png", "jpg"],
-        presentation: ["pdf"],
+        pdf: ["txt"],
+        presentation: [],
         audio: ["mp3", "wav", "flac", "aac", "ogg"],
         video: ["mp4", "webm", "gif", "mp3"],
     ),
@@ -83,7 +84,8 @@ File `config.ron` dibuat otomatis di samping executable saat pertama jalan. Cont
 
 - `trigger_button`: `Middle`, `Left`, atau `Right`.
 - Format sumber sendiri otomatis tidak ditawarkan (tidak ada PNG→PNG).
-- `pdf` tidak menawarkan DOCX/ODT: LibreOffice mengimpor PDF sebagai Draw dan tidak bisa ekspor format Writer.
+- `pdf` hanya menawarkan TXT: Word tidak bisa membuka PDF, jadi teks diekstrak pure Rust. Word-only mode tidak melakukan `image→PDF` maupun `pdf→PNG/JPG`.
+- Presentasi (PPTX/PPT) tidak ditawarkan: butuh Microsoft PowerPoint, belum didukung.
 - Perubahan config dibaca saat startup (belum hot-reload).
 
 ## Struktur Project
@@ -97,7 +99,7 @@ src/
   wheel/           render + hit detection radial wheel
   clipboard.rs     baca + validasi path file dari clipboard
   detect.rs        magic bytes → kategori file
-  converter/       dispatcher, image, media, document, targets, output, tools
+  converter/       dispatcher, image, media, word, document, targets, output, tools
   feedback.rs      toast status
 ```
 

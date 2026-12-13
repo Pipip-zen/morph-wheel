@@ -3,20 +3,19 @@
 # Produces a self-contained folder (no system install, no download at first use):
 #   dist/Morph/Morph.exe
 #   dist/Morph/ffmpeg.exe
-#   dist/Morph/tools/LibreOffice/... (soffice.exe, extracted via `msiexec /a`)
 # then zips it to dist/Morph-portable.zip, ready to run anywhere / from a USB.
 #
-# Run from PowerShell on Windows. Downloads happen once, here, not on the user's
-# first conversion. URLs are kept in sync with src/converter/tools.rs.
+# Microsoft Word cannot be bundled: users need Office installed for document
+# conversion (Morph detects it at startup). FFmpeg is downloaded once, here,
+# not on the user's first conversion. The URL tracks src/converter/tools.rs.
 
 $ErrorActionPreference = "Stop"
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
-# Only the latest release lives under stable/; these must track it.
+# Only the latest release lives under stable/; this must track it.
 $FFMPEG_URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
-$LIBREOFFICE_URL = "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi"
 
 function Get-File($url, $dest) {
     Write-Host "   downloading $url"
@@ -34,11 +33,10 @@ Write-Host "== building release =="
 cargo build --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
-$dist  = Join-Path $root "dist"
-$out   = Join-Path $dist "Morph"
-$tools = Join-Path $out "tools"
+$dist = Join-Path $root "dist"
+$out  = Join-Path $dist "Morph"
 Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $tools | Out-Null
+New-Item -ItemType Directory -Force $out | Out-Null
 
 Write-Host "== app =="
 Copy-Item (Join-Path $root "target/release/morph.exe") (Join-Path $out "Morph.exe")
@@ -53,17 +51,6 @@ tar.exe -xf $ffZip -C $ffDir
 $ff = Get-ChildItem -Path $ffDir -Recurse -Filter ffmpeg.exe | Select-Object -First 1
 if (-not $ff) { throw "ffmpeg.exe not found in archive" }
 Copy-Item $ff.FullName (Join-Path $out "ffmpeg.exe")
-
-Write-Host "== libreoffice (administrative extract, no system install) =="
-$msi = Join-Path $env:TEMP "morph-libreoffice.msi"
-Get-File $LIBREOFFICE_URL $msi
-$loTarget = Join-Path $tools "LibreOffice"
-New-Item -ItemType Directory -Force $loTarget | Out-Null
-$proc = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$loTarget`""
-if ($proc.ExitCode -ne 0) { throw "msiexec /a failed (exit $($proc.ExitCode))" }
-$soffice = Get-ChildItem -Path $loTarget -Recurse -Filter soffice.exe | Select-Object -First 1
-if (-not $soffice) { throw "soffice.exe not found after extraction" }
-Write-Host "   soffice: $($soffice.FullName)"
 
 Write-Host "== zipping =="
 $zip = Join-Path $dist "Morph-portable.zip"
