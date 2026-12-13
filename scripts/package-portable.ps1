@@ -68,4 +68,9 @@ Write-Host "   soffice: $($soffice.FullName)"
 Write-Host "== zipping =="
 $zip = Join-Path $dist "Morph-portable.zip"
 Compress-Archive -Path (Join-Path $out "*") -DestinationPath $zip -Force
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+$checksum = Join-Path $dist "Morph-portable.sha256"
+"$hash  Morph-portable.zip" | Out-File -FilePath $checksum -Encoding ascii
 Write-Host "done: $zip"
+Write-Host "sha256: $hash"
+Write-Host "checksum file: $checksum"
