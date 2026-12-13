@@ -12,7 +12,7 @@ use crate::detect::{Category, SourceKind};
 pub enum Engine {
     Image,
     Ffmpeg,
-    /// LibreOffice headless: documents and PDF.
+    /// Microsoft Office (Word/PowerPoint) or pure-Rust PDF text.
     Document,
 }
 
@@ -46,9 +46,8 @@ impl Default for SliceConfig {
             // Word cannot read PDFs, so the only PDF target is text, extracted in
             // pure Rust. Rasterising a PDF page is no longer offered.
             pdf: strings(&["txt"]),
-            // Presentations need Microsoft PowerPoint, which Word-only mode does
-            // not drive yet, so none are offered by default.
-            presentation: strings(&[]),
+            // Presentations convert to PDF via Microsoft PowerPoint.
+            presentation: strings(&["pdf"]),
             audio: strings(&["mp3", "wav", "flac", "aac", "ogg"]),
             video: strings(&["mp4", "webm", "gif", "mp3"]),
         }
@@ -166,11 +165,6 @@ fn configured_exts<'a>(kind: &SourceKind, slices: &'a SliceConfig) -> &'a [Strin
 /// rather than a no-op "convert PNG to PNG". Unknown sources yield no targets.
 pub fn targets_for_with(kind: &SourceKind, slices: &SliceConfig) -> Vec<Target> {
     let source_ext = kind.ext.as_deref().unwrap_or_default();
-    // Word-only mode cannot open a presentation; offering a PDF slice would just
-    // fail at runtime because PowerPoint is not driven. Yield no targets.
-    if is_presentation(kind) {
-        return Vec::new();
-    }
     let mut out: Vec<Target> = Vec::new();
     for ext in configured_exts(kind, slices) {
         let Some(target) = target_for_ext(ext) else {
@@ -198,6 +192,7 @@ pub struct EngineAvailability {
     pub image: bool,
     pub ffmpeg: bool,
     pub document: bool,
+    pub powerpoint: bool,
 }
 
 impl EngineAvailability {
@@ -207,6 +202,7 @@ impl EngineAvailability {
             image: true,
             ffmpeg: true,
             document: true,
+            powerpoint: true,
         }
     }
 
@@ -241,7 +237,15 @@ pub fn retain_available(
 ) -> Vec<Target> {
     targets
         .into_iter()
-        .filter(|t| is_pdf_text_extraction(kind, t) || avail.has(t.engine))
+        .filter(|t| {
+            if is_pdf_text_extraction(kind, t) {
+                return true;
+            }
+            if is_presentation(kind) {
+                return avail.powerpoint;
+            }
+            avail.has(t.engine)
+        })
         .collect()
 }
 
@@ -297,9 +301,30 @@ mod tests {
     }
 
     #[test]
-    fn presentation_yields_no_targets_in_word_only_mode() {
+    fn presentation_offers_pdf() {
         let t = exts(&kind(Category::Document, "pptx"));
-        assert!(t.is_empty(), "Word cannot open presentations, got {t:?}");
+        assert_eq!(t, vec!["pdf"], "pptx should offer pdf, got {t:?}");
+    }
+
+    #[test]
+    fn presentation_needs_powerpoint_not_word() {
+        let k = kind(Category::Document, "pptx");
+        let all = targets_for_with(&k, &SliceConfig::default());
+        let without_ppt = EngineAvailability {
+            image: true,
+            ffmpeg: true,
+            document: true,
+            powerpoint: false,
+        };
+        assert!(retain_available(&k, all.clone(), without_ppt).is_empty());
+
+        let with_ppt = EngineAvailability {
+            powerpoint: true,
+            ..without_ppt
+        };
+        let kept = retain_available(&k, all, with_ppt);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].ext, "pdf");
     }
 
     #[test]
@@ -368,6 +393,7 @@ mod tests {
             image: true,
             ffmpeg: false,
             document: true,
+            powerpoint: true,
         };
         assert!(retain_available(&k, all, avail).is_empty());
     }
@@ -380,6 +406,7 @@ mod tests {
             image: true,
             ffmpeg: false,
             document: false,
+            powerpoint: false,
         };
         let kept = retain_available(&k, all, avail);
         assert!(kept.iter().all(|t| t.engine == Engine::Image));
@@ -398,6 +425,7 @@ mod tests {
             image: true,
             ffmpeg: true,
             document: false,
+            powerpoint: false,
         };
         let exts: Vec<&str> = retain_available(&k, all, avail)
             .iter()

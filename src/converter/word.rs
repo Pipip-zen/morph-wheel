@@ -6,13 +6,13 @@
 //! dependency) that opens the file read-only and saves it as the target format.
 //!
 //! Word cannot open PDF or presentations, so PDF→TXT is handled elsewhere (pure
-//! Rust) and presentations are not offered in Word-only mode.
+//! Rust) and presentations go through the PowerPoint engine.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use super::exec::run_with_timeout;
 use super::ConvertError;
 
 /// How long to let Word finish before killing it (large documents are slow).
@@ -40,10 +40,10 @@ try {
   try {
     $doc.SaveAs2($env:MORPH_WORD_OUT, [int]$env:MORPH_WORD_FMT)
   } finally {
-    $doc.Close($false)
+    if ($doc) { $doc.Close($false) }
   }
 } finally {
-  $word.Quit()
+  if ($word) { $word.Quit() }
   [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null
 }
 "#;
@@ -103,7 +103,7 @@ pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
     .env("MORPH_WORD_OUT", out)
     .env("MORPH_WORD_FMT", format.to_string());
 
-    let (success, _stdout, stderr) = run_with_timeout(cmd, WORD_TIMEOUT)?;
+    let (success, _stdout, stderr) = run_with_timeout(cmd, WORD_TIMEOUT, "Word")?;
 
     if !success {
         let message = match stderr.trim() {
@@ -122,62 +122,6 @@ pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
         });
     }
     Ok(())
-}
-
-/// Runs `cmd`, capturing output, and kills it if it exceeds `timeout`. stdout
-/// and stderr are drained on separate threads so a chatty child cannot deadlock
-/// on a full pipe buffer.
-fn run_with_timeout(
-    mut cmd: Command,
-    timeout: Duration,
-) -> Result<(bool, String, String), ConvertError> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            ConvertError::ToolMissing {
-                tool: "PowerShell",
-                hint: "Windows PowerShell must be available to drive Word.",
-            }
-        } else {
-            ConvertError::Io(e)
-        }
-    })?;
-
-    let mut out_pipe = child.stdout.take().expect("stdout piped");
-    let mut err_pipe = child.stderr.take().expect("stderr piped");
-    let out_thread = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out_pipe.read_to_string(&mut s);
-        s
-    });
-    let err_thread = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = err_pipe.read_to_string(&mut s);
-        s
-    });
-
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(ConvertError::Failed {
-                        engine: "Word",
-                        message: format!("timed out after {}s", timeout.as_secs()),
-                    });
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(e) => return Err(ConvertError::Io(e)),
-        }
-    };
-
-    let stdout = out_thread.join().unwrap_or_default();
-    let stderr = err_thread.join().unwrap_or_default();
-    Ok((status.success(), stdout, stderr))
 }
 
 #[cfg(test)]

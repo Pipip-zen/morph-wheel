@@ -1,8 +1,8 @@
 //! Tool discovery. E3-T02 / E3-T06.
 //!
-//! Morph never downloads anything at runtime. FFmpeg and LibreOffice are
-//! expected to be installed by the user (PATH or `tools/` next to the exe).
-//! This module only locates them.
+//! Morph never downloads anything at runtime. FFmpeg is expected to be
+//! installed by the user (PATH or `tools/` next to the exe); Microsoft Office is
+//! detected through the registry. This module only locates external binaries.
 
 use std::path::{Path, PathBuf};
 
@@ -23,20 +23,14 @@ pub fn exe_dir() -> Option<PathBuf> {
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
-/// Locates a tool `name` (e.g. `ffmpeg.exe`, `soffice.exe`).
+/// Locates a tool `name` (e.g. `ffmpeg.exe`).
 ///
 /// Search order keeps the app portable: a tool bundled next to the executable
-/// (including the PortableApps `LibreOfficePortable` layout) wins, then the
-/// user tools dir. Returns `None` so callers can fall back to PATH.
+/// wins, then the user tools dir. Returns `None` so callers can fall back to
+/// PATH.
 pub fn locate(name: &str) -> Option<PathBuf> {
     if let Some(dir) = exe_dir() {
-        for rel in [
-            name.to_string(),
-            format!("tools/{name}"),
-            format!("LibreOffice/program/{name}"),
-            format!("libreoffice/program/{name}"),
-            format!("LibreOfficePortable/App/libreoffice/program/{name}"),
-        ] {
+        for rel in [name.to_string(), format!("tools/{name}")] {
             let candidate = dir.join(rel);
             if candidate.exists() {
                 return Some(candidate);

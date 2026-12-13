@@ -5,9 +5,11 @@
 //! layer only routes and translates their results.
 
 pub mod document;
+pub mod exec;
 pub mod image;
 pub mod media;
 pub mod output;
+pub mod powerpoint;
 pub mod targets;
 pub mod tools;
 pub mod word;
@@ -73,23 +75,28 @@ pub fn engine_availability() -> targets::EngineAvailability {
         image: true,
         ffmpeg: media::available(),
         document: word::available(),
+        powerpoint: powerpoint::available(),
     }
 }
 
 /// Converts `source` to `target`, choosing the engine from `target.engine`.
 ///
 /// Document targets run through Microsoft Word, except PDF → TXT which is
-/// extracted in pure Rust because Word cannot read PDFs.
+/// extracted in pure Rust (Word cannot read PDFs). Presentations run through
+/// PowerPoint.
 pub fn convert(source: &Path, target: &Target) -> Result<PathBuf, ConvertError> {
-    let out = output::output_path(source, target.ext);
+    let source = exec::absolute(source);
+    let out = output::output_path(&source, target.ext);
     match target.engine {
-        Engine::Image => image::convert(source, &out)?,
-        Engine::Ffmpeg => media::convert(source, &out)?,
+        Engine::Image => image::convert(&source, &out)?,
+        Engine::Ffmpeg => media::convert(&source, &out)?,
         Engine::Document => {
-            if target.ext.eq_ignore_ascii_case("txt") && document::is_pdf(source) {
-                document::extract_pdf_text(source, &out)?;
+            if document::is_pdf(&source) && target.ext.eq_ignore_ascii_case("txt") {
+                document::extract_pdf_text(&source, &out)?;
+            } else if powerpoint::handles(&source) {
+                powerpoint::convert(&source, &out, target.ext)?;
             } else {
-                word::convert(source, &out, target.ext)?;
+                word::convert(&source, &out, target.ext)?;
             }
         }
     }

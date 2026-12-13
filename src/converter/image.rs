@@ -1,8 +1,8 @@
 //! Image engine wrapper. E3-T01.
 //!
 //! Pure-Rust raster conversion via the `image` crate, so common formats work
-//! without an external binary. Image→PDF is routed to the document engine
-//! (LibreOffice) by the dispatcher, never here.
+//! without an external binary. Image→PDF is not offered in Office mode, so this
+//! module only ever writes raster formats.
 
 use std::path::Path;
 

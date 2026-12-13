@@ -19,6 +19,9 @@ fn main() -> eframe::Result {
     let hold = std::time::Duration::from_millis(cfg.trigger_hold_ms);
     input_hook::spawn_hook(tx, hold, cfg.trigger_button);
     let avail = converter::engine_availability();
-    eprintln!("tools: ffmpeg={} word={}", avail.ffmpeg, avail.document);
+    eprintln!(
+        "tools: ffmpeg={} word={} powerpoint={}",
+        avail.ffmpeg, avail.document, avail.powerpoint
+    );
     overlay::run(rx, cfg, avail)
 }
