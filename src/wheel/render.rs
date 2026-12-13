@@ -407,9 +407,9 @@ mod tests {
         // Image sources offer image formats + PDF.
         let img = targets(Category::Image, "png");
         assert!(img.len() >= 5, "image targets: {img:?}");
-        // PDF sources offer only text extraction (no Writer export).
+        // PDF sources offer text + image renders, never Writer formats.
         let pdf = targets(Category::Document, "pdf");
-        assert_eq!(pdf.len(), 1);
+        assert_eq!(pdf.len(), 3);
         assert_eq!(pdf[0].label, "TXT");
         // Unknown offers nothing at all.
         assert!(targets(Category::Unknown, "bin").is_empty());

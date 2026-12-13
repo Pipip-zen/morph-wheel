@@ -132,9 +132,19 @@ const IMAGE_TARGETS: &[Target] = &[
 /// Word-processing documents can reach every other word-processing format.
 const WORD_DOC_TARGETS: &[Target] = &[TARGET_PDF, TARGET_DOCX, TARGET_ODT, TARGET_RTF, TARGET_TXT];
 
-/// PDF only yields text: LibreOffice (Draw importer) can't export PDF to Writer
-/// formats like DOCX/ODT, so those are intentionally absent.
-const PDF_TARGETS: &[Target] = &[TARGET_TXT];
+/// PDF renders to text and raster images. LibreOffice imports PDF as Draw: it
+/// can export to PNG/JPG (first page only) but not to Writer formats (DOCX/ODT).
+const TARGET_PDF_PNG: Target = Target {
+    label: "PNG",
+    ext: "png",
+    engine: Engine::Document,
+};
+const TARGET_PDF_JPG: Target = Target {
+    label: "JPG",
+    ext: "jpg",
+    engine: Engine::Document,
+};
+const PDF_TARGETS: &[Target] = &[TARGET_TXT, TARGET_PDF_PNG, TARGET_PDF_JPG];
 
 const AUDIO_TARGETS: &[Target] = &[TARGET_MP3, TARGET_WAV, TARGET_FLAC, TARGET_AAC, TARGET_OGG];
 
@@ -224,9 +234,11 @@ mod tests {
     }
 
     #[test]
-    fn pdf_offers_text_only() {
+    fn pdf_offers_text_and_images_not_writer() {
         let t = exts(&kind(Category::Document, "pdf"));
-        assert_eq!(t, vec!["txt"], "pdf should offer only txt, got {t:?}");
+        for e in ["txt", "png", "jpg"] {
+            assert!(t.contains(&e), "pdf should offer {e}, got {t:?}");
+        }
         assert!(
             !t.contains(&"docx"),
             "pdf -> docx is unsupported (no filter)"
