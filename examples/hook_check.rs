@@ -1,15 +1,22 @@
 //! Uji hook + gesture end-to-end tanpa UI: simulate hold, cek event.
 
 use morph::config::TriggerButton;
-use morph::input_hook::spawn_hook;
+use morph::input_hook::{spawn_hook, RepaintHandle};
 use rdev::{simulate, Button, EventType};
 use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 fn main() {
     let (tx, rx) = channel();
-    spawn_hook(tx, Duration::from_millis(150), TriggerButton::Middle);
+    let repaint: RepaintHandle = Arc::new(Mutex::new(None));
+    spawn_hook(
+        tx,
+        Duration::from_millis(150),
+        TriggerButton::Middle,
+        repaint,
+    );
     sleep(Duration::from_millis(300)); // hook siap
 
     let t0 = Instant::now();

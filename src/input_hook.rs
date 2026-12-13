@@ -10,6 +10,20 @@ use std::time::{Duration, Instant};
 
 use crate::config::TriggerButton;
 
+/// Handle the hook uses to wake the UI thread. The overlay stores its egui
+/// context here once running, so an event can request an immediate repaint
+/// instead of the parked loop polling on a timer.
+pub type RepaintHandle = Arc<Mutex<Option<eframe::egui::Context>>>;
+
+/// Requests a repaint if the overlay has registered its context yet.
+fn wake(handle: &RepaintHandle) {
+    if let Ok(guard) = handle.lock() {
+        if let Some(ctx) = guard.as_ref() {
+            ctx.request_repaint();
+        }
+    }
+}
+
 /// Maps the configured trigger button to an rdev button.
 pub fn rdev_button(button: TriggerButton) -> Button {
     match button {
@@ -67,6 +81,7 @@ pub fn spawn_hook(
     tx: Sender<HookEvent>,
     threshold: Duration,
     button: TriggerButton,
+    repaint: RepaintHandle,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let state = Arc::new(Mutex::new(HoldTrack::default()));
@@ -91,6 +106,7 @@ pub fn spawn_hook(
                     // Timer: emit ShowWheel if hold still active after threshold.
                     let state = Arc::clone(&state);
                     let tx = tx.clone();
+                    let repaint = Arc::clone(&repaint);
                     std::thread::spawn(move || {
                         std::thread::sleep(threshold);
                         if let Ok(mut t) = state.lock() {
@@ -98,6 +114,7 @@ pub fn spawn_hook(
                                 t.shown = true;
                                 let (x, y) = t.cursor;
                                 let _ = tx.send(HookEvent::ShowWheel { x, y });
+                                wake(&repaint);
                             }
                         }
                     });
@@ -108,6 +125,7 @@ pub fn spawn_hook(
                             if t.shown && meets_trigger_threshold(hold, threshold) {
                                 t.shown = false;
                                 let _ = tx.send(HookEvent::Confirm);
+                                wake(&repaint);
                             } else {
                                 t.shown = false;
                             }
@@ -120,6 +138,7 @@ pub fn spawn_hook(
                             t.shown = false;
                             t.pressed_at = None;
                             let _ = tx.send(HookEvent::Cancel);
+                            wake(&repaint);
                         }
                     }
                 }
@@ -147,6 +166,7 @@ pub fn spawn_hook(
                     if let Ok(t) = state.lock() {
                         if t.ctrl && t.alt {
                             let _ = tx.send(HookEvent::Quit);
+                            wake(&repaint);
                         }
                     }
                 }

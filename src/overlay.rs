@@ -41,9 +41,10 @@ pub struct OverlayApp {
     /// External engines available on this machine; targets needing a missing
     /// tool are hidden so the wheel only offers conversions that can run.
     avail: EngineAvailability,
-    /// Message shown in the hub when the clipboard has no usable source.
     source_error: Option<String>,
     toast: Toast,
+    /// Set once running so the hook can wake this event loop immediately.
+    repaint: crate::input_hook::RepaintHandle,
 }
 
 impl OverlayApp {
@@ -51,6 +52,7 @@ impl OverlayApp {
         rx: Receiver<HookEvent>,
         config: crate::config::Config,
         avail: EngineAvailability,
+        repaint: crate::input_hook::RepaintHandle,
     ) -> Self {
         let (status_tx, status_rx) = channel();
         Self {
@@ -70,6 +72,7 @@ impl OverlayApp {
             avail,
             source_error: None,
             toast: Toast::default(),
+            repaint,
         }
     }
 
@@ -258,14 +261,23 @@ impl eframe::App for OverlayApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Register the context so hook events can wake this loop directly.
+        if let Ok(mut guard) = self.repaint.lock() {
+            if guard.is_none() {
+                *guard = Some(ctx.clone());
+            }
+        }
+
         self.drain_events(ctx);
         self.drain_status();
 
-        // Busy while showing; slow when parked to save CPU (E6-T02).
+        // Busy while showing; slow when parked to save CPU (E6-T02). Events
+        // wake the parked loop through `repaint`, so the slow tick only costs
+        // latency for timers we do not have.
         let interval = if self.visible || self.processing {
             std::time::Duration::from_millis(16)
         } else {
-            std::time::Duration::from_millis(120)
+            std::time::Duration::from_millis(500)
         };
         ctx.request_repaint_after(interval);
 
@@ -425,11 +437,12 @@ pub fn run(
     rx: Receiver<HookEvent>,
     config: crate::config::Config,
     avail: EngineAvailability,
+    repaint: crate::input_hook::RepaintHandle,
 ) -> eframe::Result {
     eframe::run_native(
         "morph-overlay",
         window_options(),
-        Box::new(move |_cc| Ok(Box::new(OverlayApp::new(rx, config, avail)))),
+        Box::new(move |_cc| Ok(Box::new(OverlayApp::new(rx, config, avail, repaint)))),
     )
 }
 
