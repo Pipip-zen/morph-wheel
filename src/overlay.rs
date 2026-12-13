@@ -284,6 +284,13 @@ impl eframe::App for OverlayApp {
                 // In-flight conversion: show progress in the hub.
                 if self.processing {
                     let label = self.working_label.unwrap_or("");
+                    let time = ctx.input(|i| i.time) as f32;
+                    crate::wheel::render::render_progress_ring(
+                        ui.painter(),
+                        center,
+                        radius_inner * 0.8,
+                        time,
+                    );
                     ui.painter().text(
                         center,
                         egui::Align2::CENTER_CENTER,

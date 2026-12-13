@@ -312,6 +312,37 @@ pub fn render_center_text(
     painter.text(center, egui::Align2::CENTER_CENTER, text, id, CENTER_TEXT);
 }
 
+/// Angular sweep of the indeterminate progress arc, in degrees.
+pub const PROGRESS_SWEEP_DEG: f32 = 100.0;
+/// Seconds for one full revolution of the spinner.
+const PROGRESS_PERIOD_SECS: f32 = 1.1;
+
+/// Points of the indeterminate progress arc (spinner) at `time` seconds.
+///
+/// Pure so the animation can be unit-tested without a painter. The start angle
+/// wraps every [`PROGRESS_PERIOD_SECS`], so the arc spins while a job runs.
+pub fn progress_arc_points(center: Pos2, radius: f32, time: f32, segments: usize) -> Vec<Pos2> {
+    let start_deg = (time / PROGRESS_PERIOD_SECS).fract() * 360.0;
+    let start = start_deg.to_radians();
+    let sweep = PROGRESS_SWEEP_DEG.to_radians();
+    let segments = segments.max(1);
+    (0..=segments)
+        .map(|i| {
+            let a = start + sweep * i as f32 / segments as f32;
+            Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin())
+        })
+        .collect()
+}
+
+/// Draws the indeterminate progress arc around the hub while a job runs.
+pub fn render_progress_ring(painter: &egui::Painter, center: Pos2, radius: f32, time: f32) {
+    let points = progress_arc_points(center, radius, time, 24);
+    painter.add(egui::Shape::line(
+        points,
+        egui::Stroke::new(3.0_f32, CENTER_TEXT),
+    ));
+}
+
 /// Draws the copied source file name as a full pill below the wheel. The whole
 /// name (with extension) is shown so the user can confirm the copy; we only
 /// shrink the font, and truncate as a last resort for pathologically long names.
@@ -369,6 +400,31 @@ mod tests {
 
     fn dist(a: Pos2, b: Pos2) -> f32 {
         ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn progress_arc_points_lie_on_circle() {
+        let c = Pos2::new(10.0, 20.0);
+        let pts = progress_arc_points(c, 30.0, 0.0, 12);
+        assert_eq!(pts.len(), 13, "segments + 1 points");
+        for p in &pts {
+            assert!((dist(*p, c) - 30.0).abs() < 0.01, "point off circle");
+        }
+    }
+
+    #[test]
+    fn progress_arc_points_rotate_over_time() {
+        let c = Pos2::new(0.0, 0.0);
+        let start = progress_arc_points(c, 10.0, 0.0, 4);
+        let quarter = progress_arc_points(c, 10.0, PROGRESS_PERIOD_SECS / 4.0, 4);
+        assert_ne!(start[0], quarter[0], "arc should rotate with time");
+    }
+
+    #[test]
+    fn progress_arc_handles_zero_segments() {
+        // Guard against division by zero; still yields the two endpoints.
+        let pts = progress_arc_points(Pos2::ZERO, 5.0, 0.0, 0);
+        assert_eq!(pts.len(), 2);
     }
 
     #[test]
