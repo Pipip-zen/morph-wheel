@@ -135,10 +135,18 @@ impl OverlayApp {
                             "detect: {:?} ext={:?} targets={labels:?}",
                             kind.category, kind.ext
                         );
-                        if avail.is_empty() && !all.is_empty() {
-                            eprintln!("detect: all targets need a missing tool");
-                            self.source_error =
-                                Some(unavailable_message(kind.category).to_string());
+                        if avail.is_empty() {
+                            let hint = if !all.is_empty()
+                                || crate::converter::targets::is_presentation(&kind)
+                            {
+                                Some(unavailable_message(&kind))
+                            } else {
+                                None
+                            };
+                            if let Some(hint) = hint {
+                                eprintln!("detect: no runnable target for this source");
+                                self.source_error = Some(hint.to_string());
+                            }
                         }
                         avail
                     }
@@ -358,11 +366,14 @@ impl eframe::App for OverlayApp {
 }
 
 /// Message shown when a source's targets all need a tool that is missing.
-fn unavailable_message(category: crate::detect::Category) -> &'static str {
+fn unavailable_message(kind: &crate::detect::SourceKind) -> &'static str {
     use crate::detect::Category;
-    match category {
+    if crate::converter::targets::is_presentation(kind) {
+        return "Butuh Microsoft PowerPoint untuk konversi ini";
+    }
+    match kind.category {
         Category::Audio | Category::Video => "Butuh FFmpeg untuk konversi ini",
-        _ => "Butuh LibreOffice untuk konversi ini",
+        _ => "Butuh Microsoft Word untuk konversi ini",
     }
 }
 

@@ -41,12 +41,14 @@ pub struct SliceConfig {
 impl Default for SliceConfig {
     fn default() -> Self {
         Self {
-            image: strings(&["png", "jpg", "webp", "tiff", "bmp", "pdf"]),
+            image: strings(&["png", "jpg", "webp", "tiff", "bmp"]),
             document: strings(&["pdf", "docx", "odt", "rtf", "txt"]),
-            // PDF renders to text and raster images. LibreOffice imports PDF as
-            // Draw and cannot export Writer formats, so DOCX/ODT are not offered.
-            pdf: strings(&["txt", "png", "jpg"]),
-            presentation: strings(&["pdf"]),
+            // Word cannot read PDFs, so the only PDF target is text, extracted in
+            // pure Rust. Rasterising a PDF page is no longer offered.
+            pdf: strings(&["txt"]),
+            // Presentations need Microsoft PowerPoint, which Word-only mode does
+            // not drive yet, so none are offered by default.
+            presentation: strings(&[]),
             audio: strings(&["mp3", "wav", "flac", "aac", "ogg"]),
             video: strings(&["mp4", "webm", "gif", "mp3"]),
         }
@@ -120,6 +122,16 @@ pub fn target_for_ext(ext: &str) -> Option<Target> {
 
 const SOURCE_PPT_EXTS: &[&str] = &["ppt", "pptx"];
 
+/// Whether the source is a presentation (PowerPoint), which Word cannot open.
+pub fn is_presentation(kind: &SourceKind) -> bool {
+    kind.category == Category::Document
+        && kind
+            .ext
+            .as_deref()
+            .map(|e| SOURCE_PPT_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+            .unwrap_or(false)
+}
+
 /// Whether the clipboard source is a PDF.
 fn is_pdf_source(kind: &SourceKind) -> bool {
     kind.ext
@@ -154,15 +166,20 @@ fn configured_exts<'a>(kind: &SourceKind, slices: &'a SliceConfig) -> &'a [Strin
 /// rather than a no-op "convert PNG to PNG". Unknown sources yield no targets.
 pub fn targets_for_with(kind: &SourceKind, slices: &SliceConfig) -> Vec<Target> {
     let source_ext = kind.ext.as_deref().unwrap_or_default();
+    // Word-only mode cannot open a presentation; offering a PDF slice would just
+    // fail at runtime because PowerPoint is not driven. Yield no targets.
+    if is_presentation(kind) {
+        return Vec::new();
+    }
     let mut out: Vec<Target> = Vec::new();
     for ext in configured_exts(kind, slices) {
-        let Some(mut target) = target_for_ext(ext) else {
+        let Some(target) = target_for_ext(ext) else {
             continue;
         };
-        // Rendering a PDF page to a raster is LibreOffice's job, not the pure
-        // Rust image engine, so those targets must carry the Document engine.
-        if target.engine == Engine::Image && is_pdf_source(kind) {
-            target.engine = Engine::Document;
+        // Word cannot turn a raster image into a PDF, so drop that target even
+        // if a stale config still lists it under `image`.
+        if target.ext.eq_ignore_ascii_case("pdf") && kind.category == Category::Image {
+            continue;
         }
         if target.ext.eq_ignore_ascii_case(source_ext) {
             continue;
@@ -209,15 +226,10 @@ impl Default for EngineAvailability {
     }
 }
 
-/// PDF → TXT is extracted in pure Rust, so it never needs LibreOffice even
+/// PDF → TXT is extracted in pure Rust, so it never needs Microsoft Word even
 /// though its target carries the `Document` engine.
 fn is_pdf_text_extraction(kind: &SourceKind, target: &Target) -> bool {
-    target.ext.eq_ignore_ascii_case("txt")
-        && kind
-            .ext
-            .as_deref()
-            .map(|e| e.eq_ignore_ascii_case("pdf"))
-            .unwrap_or(false)
+    target.ext.eq_ignore_ascii_case("txt") && is_pdf_source(kind)
 }
 
 /// Drops targets whose engine is missing on this machine, keeping the wheel to
@@ -255,11 +267,12 @@ mod tests {
     }
 
     #[test]
-    fn image_source_offers_image_and_pdf_targets() {
+    fn image_source_offers_raster_targets() {
         let t = exts(&kind(Category::Image, "png"));
-        for e in ["jpg", "webp", "tiff", "bmp", "pdf"] {
+        for e in ["jpg", "webp", "tiff", "bmp"] {
             assert!(t.contains(&e), "png should offer {e}, got {t:?}");
         }
+        assert!(!t.contains(&"pdf"), "Word-only mode does not do image->pdf");
     }
 
     #[test]
@@ -278,20 +291,15 @@ mod tests {
     }
 
     #[test]
-    fn pdf_offers_text_and_images_not_writer() {
+    fn pdf_offers_text_only() {
         let t = exts(&kind(Category::Document, "pdf"));
-        for e in ["txt", "png", "jpg"] {
-            assert!(t.contains(&e), "pdf should offer {e}, got {t:?}");
-        }
-        assert!(!t.contains(&"docx"), "pdf -> docx is not offered");
-        assert!(!t.contains(&"pptx"), "pdf -> pptx must not be offered");
+        assert_eq!(t, vec!["txt"], "pdf should offer only txt, got {t:?}");
     }
 
     #[test]
-    fn presentation_converts_to_pdf() {
+    fn presentation_yields_no_targets_in_word_only_mode() {
         let t = exts(&kind(Category::Document, "pptx"));
-        assert!(t.contains(&"pdf"));
-        assert!(!t.contains(&"docx"), "pptx -> docx must not be offered");
+        assert!(t.is_empty(), "Word cannot open presentations, got {t:?}");
     }
 
     #[test]
@@ -336,10 +344,10 @@ mod tests {
     #[test]
     fn config_override_keeps_engine_mapping() {
         let slices = SliceConfig {
-            image: strings(&["pdf"]),
+            document: strings(&["pdf"]),
             ..SliceConfig::default()
         };
-        let t = targets_for_with(&kind(Category::Image, "png"), &slices);
+        let t = targets_for_with(&kind(Category::Document, "docx"), &slices);
         assert_eq!(t[0].engine, Engine::Document);
     }
 
@@ -378,12 +386,12 @@ mod tests {
         assert!(kept.iter().any(|t| t.ext == "jpg"));
         assert!(
             !kept.iter().any(|t| t.ext == "pdf"),
-            "image->pdf needs LibreOffice"
+            "image->pdf is not offered in Word-only mode"
         );
     }
 
     #[test]
-    fn pdf_text_extraction_survives_without_libreoffice() {
+    fn pdf_text_extraction_survives_without_word() {
         let k = kind(Category::Document, "pdf");
         let all = targets_for_with(&k, &SliceConfig::default());
         let avail = EngineAvailability {
@@ -395,8 +403,7 @@ mod tests {
             .iter()
             .map(|t| t.ext)
             .collect();
-        assert!(exts.contains(&"txt"), "pdf->txt is pure Rust, got {exts:?}");
-        assert!(!exts.contains(&"png"), "pdf->png needs LibreOffice");
+        assert_eq!(exts, vec!["txt"], "pdf->txt is pure Rust, got {exts:?}");
     }
 
     #[test]
@@ -408,22 +415,6 @@ mod tests {
             retain_available(&k, all, EngineAvailability::all()).len(),
             n
         );
-    }
-
-    #[test]
-    fn pdf_raster_targets_use_document_engine() {
-        let k = kind(Category::Document, "pdf");
-        let t = targets_for_with(&k, &SliceConfig::default());
-        for ext in ["png", "jpg"] {
-            let target = t.iter().find(|x| x.ext == ext).expect("target present");
-            assert_eq!(
-                target.engine,
-                Engine::Document,
-                "pdf->{ext} renders via LibreOffice"
-            );
-        }
-        let txt = t.iter().find(|x| x.ext == "txt").expect("txt present");
-        assert_eq!(txt.engine, Engine::Document);
     }
 
     #[test]

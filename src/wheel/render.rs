@@ -404,12 +404,13 @@ mod tests {
 
     #[test]
     fn contextual_slices_follow_source_kind() {
-        // Image sources offer image formats + PDF.
+        // Image sources offer raster formats, never PDF (Word cannot rasterise).
         let img = targets(Category::Image, "png");
-        assert!(img.len() >= 5, "image targets: {img:?}");
-        // PDF sources offer text + image renders, never Writer formats.
+        assert_eq!(img.len(), 4, "image targets: {img:?}");
+        assert!(img.iter().all(|t| t.ext != "pdf"));
+        // PDF sources offer only text, extracted in pure Rust.
         let pdf = targets(Category::Document, "pdf");
-        assert_eq!(pdf.len(), 3);
+        assert_eq!(pdf.len(), 1);
         assert_eq!(pdf[0].label, "TXT");
         // Unknown offers nothing at all.
         assert!(targets(Category::Unknown, "bin").is_empty());

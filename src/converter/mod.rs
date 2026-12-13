@@ -10,6 +10,7 @@ pub mod media;
 pub mod output;
 pub mod targets;
 pub mod tools;
+pub mod word;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -71,20 +72,26 @@ pub fn engine_availability() -> targets::EngineAvailability {
     targets::EngineAvailability {
         image: true,
         ffmpeg: media::available(),
-        document: document::available(),
+        document: word::available(),
     }
 }
 
 /// Converts `source` to `target`, choosing the engine from `target.engine`.
 ///
-/// Image→PDF targets carry `Engine::Document` (handled by LibreOffice), so the
-/// engine choice is honoured per target rather than per source.
+/// Document targets run through Microsoft Word, except PDF → TXT which is
+/// extracted in pure Rust because Word cannot read PDFs.
 pub fn convert(source: &Path, target: &Target) -> Result<PathBuf, ConvertError> {
     let out = output::output_path(source, target.ext);
     match target.engine {
         Engine::Image => image::convert(source, &out)?,
         Engine::Ffmpeg => media::convert(source, &out)?,
-        Engine::Document => document::convert(source, &out, target.ext)?,
+        Engine::Document => {
+            if target.ext.eq_ignore_ascii_case("txt") && document::is_pdf(source) {
+                document::extract_pdf_text(source, &out)?;
+            } else {
+                word::convert(source, &out, target.ext)?;
+            }
+        }
     }
     Ok(out)
 }
@@ -128,14 +135,14 @@ mod tests {
     }
 
     #[test]
-    fn image_pdf_target_routes_to_document_engine() {
+    fn document_targets_route_to_word_engine() {
         let kind = SourceKind {
-            category: Category::Image,
-            ext: Some("png".into()),
+            category: Category::Document,
+            ext: Some("docx".into()),
         };
         let targets = targets::targets_for(&kind);
         let pdf = targets.iter().find(|t| t.ext == "pdf").unwrap();
-        // Image→PDF is done by LibreOffice, so it must carry the Document engine.
+        // Document conversion runs through Microsoft Word.
         assert_eq!(pdf.engine, Engine::Document);
     }
 
