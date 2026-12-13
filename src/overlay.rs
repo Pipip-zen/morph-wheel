@@ -7,7 +7,7 @@
 //! Confirm spawns a background conversion job; its status is streamed back
 //! through a channel and shown as an in-hub progress / toast message.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eframe::egui;
@@ -37,6 +37,8 @@ pub struct OverlayApp {
     file_name: Option<String>,
     source_path: Option<PathBuf>,
     targets: Vec<Target>,
+    /// Last successfully written file; target of `Ctrl+Alt+O`.
+    last_output: Option<PathBuf>,
     slices: SliceConfig,
     /// External engines available on this machine; targets needing a missing
     /// tool are hidden so the wheel only offers conversions that can run.
@@ -68,6 +70,7 @@ impl OverlayApp {
             file_name: None,
             source_path: None,
             targets: Vec::new(),
+            last_output: None,
             slices: config.slices,
             avail,
             source_error: None,
@@ -117,6 +120,13 @@ impl OverlayApp {
                     eprintln!("event: quit");
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+                HookEvent::OpenFolder => match self.last_output.as_deref() {
+                    Some(path) if path.exists() => {
+                        eprintln!("event: reveal {}", path.display());
+                        reveal_in_explorer(path);
+                    }
+                    _ => eprintln!("event: reveal (no output yet)"),
+                },
             }
         }
     }
@@ -233,10 +243,10 @@ impl OverlayApp {
                     eprintln!("done: {} -> {}", target, path.display());
                     self.processing = false;
                     self.working_label = None;
+                    self.last_output = Some(path);
                     self.toast.ok(format!("{target} selesai"));
-                    // No auto-reveal: output lands next to the source, no new
-                    // Explorer window pops up.
-                    let _ = path;
+                    // No auto-reveal: output lands next to the source. The user
+                    // can press Ctrl+Alt+O to reveal it.
                 }
                 JobStatus::Error { target, message } => {
                     eprintln!("error: {target}: {message}");
@@ -396,6 +406,19 @@ fn unavailable_message(kind: &crate::detect::SourceKind) -> &'static str {
     }
 }
 
+/// Builds the Explorer argument that opens the containing folder with `path`
+/// selected. Pure so it can be unit-tested without spawning Explorer.
+pub fn select_arg(path: &Path) -> String {
+    format!("/select,{}", path.display())
+}
+
+/// Reveals `path` in Explorer (opens its folder with the file selected).
+fn reveal_in_explorer(path: &Path) {
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(select_arg(path))
+        .spawn();
+}
+
 /// User-facing hub message for a clipboard failure.
 pub fn clipboard_message(e: &crate::clipboard::ClipboardError) -> &'static str {
     use crate::clipboard::ClipboardError;
@@ -464,6 +487,14 @@ mod tests {
         assert_eq!(
             clipboard_message(&ClipboardError::IsDirectory(PathBuf::from("C:/tmp"))),
             "Clipboard berisi folder, bukan file"
+        );
+    }
+
+    #[test]
+    fn select_arg_targets_the_file() {
+        assert_eq!(
+            select_arg(Path::new(r"C:\Users\me\out.pdf")),
+            r"/select,C:\Users\me\out.pdf"
         );
     }
 

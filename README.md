@@ -62,7 +62,7 @@ Bila tool tidak ditemukan, Morph menyembunyikan slice yang membutuhkannya dan me
 4. Arahkan kursor ke format tujuan, lepas tombol.
 5. Hasil ada di folder file sumber, bernama `{stem}_converted.{ext}`.
 
-`Esc` membatalkan gesture. `Ctrl+Alt+Q` keluar dari app.
+`Esc` membatalkan gesture. `Ctrl+Alt+O` membuka folder hasil terakhir. `Ctrl+Alt+Q` keluar dari app.
 
 ## Config
 

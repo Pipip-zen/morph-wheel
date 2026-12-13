@@ -46,6 +46,8 @@ pub enum HookEvent {
     CursorMoved { x: f64, y: f64 },
     /// Kill-switch: Ctrl+Alt+Q pressed; request app shutdown.
     Quit,
+    /// Ctrl+Alt+O pressed: reveal the last converted file in Explorer.
+    OpenFolder,
 }
 
 /// Tracks press/hold/release and cursor position.
@@ -166,6 +168,14 @@ pub fn spawn_hook(
                     if let Ok(t) = state.lock() {
                         if t.ctrl && t.alt {
                             let _ = tx.send(HookEvent::Quit);
+                            wake(&repaint);
+                        }
+                    }
+                }
+                EventType::KeyPress(Key::KeyO) => {
+                    if let Ok(t) = state.lock() {
+                        if t.ctrl && t.alt {
+                            let _ = tx.send(HookEvent::OpenFolder);
                             wake(&repaint);
                         }
                     }
