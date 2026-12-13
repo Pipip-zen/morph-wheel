@@ -12,7 +12,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eframe::egui;
 
-use crate::converter::targets::Target;
+use crate::converter::targets::{SliceConfig, Target};
 use crate::converter::JobStatus;
 use crate::feedback::Toast;
 use crate::input_hook::HookEvent;
@@ -37,11 +37,14 @@ pub struct OverlayApp {
     file_name: Option<String>,
     source_path: Option<PathBuf>,
     targets: Vec<Target>,
+    slices: SliceConfig,
+    /// Message shown in the hub when the clipboard has no usable source.
+    source_error: Option<String>,
     toast: Toast,
 }
 
 impl OverlayApp {
-    pub fn new(rx: Receiver<HookEvent>) -> Self {
+    pub fn new(rx: Receiver<HookEvent>, config: crate::config::Config) -> Self {
         let (status_tx, status_rx) = channel();
         Self {
             rx,
@@ -56,6 +59,8 @@ impl OverlayApp {
             file_name: None,
             source_path: None,
             targets: Vec::new(),
+            slices: config.slices,
+            source_error: None,
             toast: Toast::default(),
         }
     }
@@ -72,6 +77,7 @@ impl OverlayApp {
                     }
                     self.cursor = (x, y);
                     self.toast.clear();
+                    self.source_error = None;
                     self.load_source();
                     self.position_window(ctx, x, y);
                     self.visible = true;
@@ -109,7 +115,8 @@ impl OverlayApp {
             Ok(path) => {
                 self.targets = match crate::detect::detect_file(&path) {
                     Ok(kind) => {
-                        let targets = crate::converter::targets::targets_for(&kind);
+                        let targets =
+                            crate::converter::targets::targets_for_with(&kind, &self.slices);
                         let labels: Vec<&str> = targets.iter().map(|t| t.label).collect();
                         eprintln!(
                             "detect: {:?} ext={:?} targets={labels:?}",
@@ -119,6 +126,7 @@ impl OverlayApp {
                     }
                     Err(e) => {
                         eprintln!("detect: error ({e})");
+                        self.source_error = Some("Format tidak dikenali".to_string());
                         Vec::new()
                     }
                 };
@@ -130,6 +138,7 @@ impl OverlayApp {
                 eprintln!("clipboard: none ({e})");
                 self.targets = Vec::new();
                 self.source_path = None;
+                self.source_error = Some(clipboard_message(&e).to_string());
                 None
             }
         };
@@ -324,6 +333,17 @@ impl eframe::App for OverlayApp {
     }
 }
 
+/// User-facing hub message for a clipboard failure.
+pub fn clipboard_message(e: &crate::clipboard::ClipboardError) -> &'static str {
+    use crate::clipboard::ClipboardError;
+    match e {
+        ClipboardError::Empty | ClipboardError::NoFile => "Tidak ada file di clipboard",
+        ClipboardError::NotFound(_) => "File di clipboard tidak ditemukan",
+        ClipboardError::IsDirectory(_) => "Clipboard berisi folder, bukan file",
+        ClipboardError::Arboard(_) => "Clipboard tidak bisa dibaca",
+    }
+}
+
 /// Active slice under global cursor, or None while inside the hub.
 fn active_slice(center: (f64, f64), cursor: (f64, f64), min_dist: f64, count: usize) -> Option<u8> {
     crate::wheel::hit_test(
@@ -350,17 +370,34 @@ pub fn window_options() -> eframe::NativeOptions {
     }
 }
 
-pub fn run(rx: Receiver<HookEvent>) -> eframe::Result {
+pub fn run(rx: Receiver<HookEvent>, config: crate::config::Config) -> eframe::Result {
     eframe::run_native(
         "morph-overlay",
         window_options(),
-        Box::new(|_cc| Ok(Box::new(OverlayApp::new(rx)))),
+        Box::new(move |_cc| Ok(Box::new(OverlayApp::new(rx, config)))),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_errors_have_actionable_messages() {
+        use crate::clipboard::ClipboardError;
+        assert_eq!(
+            clipboard_message(&ClipboardError::Empty),
+            "Tidak ada file di clipboard"
+        );
+        assert_eq!(
+            clipboard_message(&ClipboardError::NoFile),
+            "Tidak ada file di clipboard"
+        );
+        assert_eq!(
+            clipboard_message(&ClipboardError::IsDirectory(PathBuf::from("C:/tmp"))),
+            "Clipboard berisi folder, bukan file"
+        );
+    }
 
     #[test]
     fn active_slice_none_inside_hub() {

@@ -64,7 +64,7 @@ impl Toast {
         self.is_error = false;
     }
 
-    /// Draws the toast centered in `screen`, if active.
+    /// Draws the toast near the top of `screen`, if active.
     pub fn render(&self, painter: &egui::Painter, screen: egui::Rect) {
         let Some(text) = self.text() else { return };
         let color = if self.is_error() {
@@ -73,7 +73,7 @@ impl Toast {
             CENTER_TEXT
         };
         painter.text(
-            screen.center(),
+            egui::pos2(screen.center().x, screen.min.y + 24.0),
             egui::Align2::CENTER_CENTER,
             text,
             egui::FontId::proportional(16.0),

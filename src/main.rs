@@ -11,9 +11,12 @@ use std::sync::mpsc::channel;
 
 fn main() -> eframe::Result {
     let cfg = config::load();
-    eprintln!("config: trigger_hold_ms={}", cfg.trigger_hold_ms);
+    eprintln!(
+        "config: trigger_hold_ms={} button={:?}",
+        cfg.trigger_hold_ms, cfg.trigger_button
+    );
     let (tx, rx) = channel();
     let hold = std::time::Duration::from_millis(cfg.trigger_hold_ms);
-    input_hook::spawn_hook(tx, hold);
-    overlay::run(rx)
+    input_hook::spawn_hook(tx, hold, cfg.trigger_button);
+    overlay::run(rx, cfg)
 }

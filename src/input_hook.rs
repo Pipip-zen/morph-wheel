@@ -8,7 +8,16 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const MIDDLE_BUTTON: Button = Button::Middle;
+use crate::config::TriggerButton;
+
+/// Maps the configured trigger button to an rdev button.
+pub fn rdev_button(button: TriggerButton) -> Button {
+    match button {
+        TriggerButton::Middle => Button::Middle,
+        TriggerButton::Left => Button::Left,
+        TriggerButton::Right => Button::Right,
+    }
+}
 
 /// Events consumed by the overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,10 +61,16 @@ pub fn meets_trigger_threshold(hold: Duration, threshold: Duration) -> bool {
 }
 
 /// Spawns listen-only hook thread. Sends gesture events to `tx`. `threshold`
-/// is the hold duration (from config) before the wheel appears.
-pub fn spawn_hook(tx: Sender<HookEvent>, threshold: Duration) -> std::thread::JoinHandle<()> {
+/// is the hold duration (from config) before the wheel appears; `button` is the
+/// configured trigger button.
+pub fn spawn_hook(
+    tx: Sender<HookEvent>,
+    threshold: Duration,
+    button: TriggerButton,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let state = Arc::new(Mutex::new(HoldTrack::default()));
+        let trigger = rdev_button(button);
 
         let result = {
             let state = Arc::clone(&state);
@@ -69,7 +84,7 @@ pub fn spawn_hook(tx: Sender<HookEvent>, threshold: Duration) -> std::thread::Jo
                         }
                     }
                 }
-                EventType::ButtonPress(MIDDLE_BUTTON) => {
+                EventType::ButtonPress(b) if b == trigger => {
                     if let Ok(mut t) = state.lock() {
                         t.pressed_at = Some(Instant::now());
                     }
@@ -87,7 +102,7 @@ pub fn spawn_hook(tx: Sender<HookEvent>, threshold: Duration) -> std::thread::Jo
                         }
                     });
                 }
-                EventType::ButtonRelease(MIDDLE_BUTTON) => {
+                EventType::ButtonRelease(b) if b == trigger => {
                     if let Ok(mut t) = state.lock() {
                         if let Some(hold) = t.on_release() {
                             if t.shown && meets_trigger_threshold(hold, threshold) {
@@ -195,5 +210,12 @@ mod tests {
         let mut t = HoldTrack::default();
         t.set_cursor(100.0, 200.0);
         assert_eq!(t.cursor, (100.0, 200.0));
+    }
+
+    #[test]
+    fn trigger_button_maps_to_rdev() {
+        assert_eq!(rdev_button(TriggerButton::Middle), Button::Middle);
+        assert_eq!(rdev_button(TriggerButton::Left), Button::Left);
+        assert_eq!(rdev_button(TriggerButton::Right), Button::Right);
     }
 }

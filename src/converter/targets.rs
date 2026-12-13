@@ -2,7 +2,8 @@
 //!
 //! Single source of truth for which conversion targets make sense for a given
 //! source file. Both the wheel (which slices to render) and the dispatcher
-//! (which engine to run) read from this mapping.
+//! (which engine to run) read from this mapping. The user can override each
+//! category's list through `config.ron`.
 
 use crate::detect::{Category, SourceKind};
 
@@ -26,170 +27,144 @@ pub struct Target {
     pub engine: Engine,
 }
 
-const TARGET_PNG: Target = Target {
-    label: "PNG",
-    ext: "png",
-    engine: Engine::Image,
-};
-const TARGET_JPG: Target = Target {
-    label: "JPG",
-    ext: "jpg",
-    engine: Engine::Image,
-};
-const TARGET_WEBP: Target = Target {
-    label: "WEBP",
-    ext: "webp",
-    engine: Engine::Image,
-};
-const TARGET_TIFF: Target = Target {
-    label: "TIFF",
-    ext: "tiff",
-    engine: Engine::Image,
-};
-const TARGET_BMP: Target = Target {
-    label: "BMP",
-    ext: "bmp",
-    engine: Engine::Image,
-};
-
-const TARGET_PDF: Target = Target {
-    label: "PDF",
-    ext: "pdf",
-    engine: Engine::Document,
-};
-const TARGET_DOCX: Target = Target {
-    label: "DOCX",
-    ext: "docx",
-    engine: Engine::Document,
-};
-const TARGET_ODT: Target = Target {
-    label: "ODT",
-    ext: "odt",
-    engine: Engine::Document,
-};
-const TARGET_RTF: Target = Target {
-    label: "RTF",
-    ext: "rtf",
-    engine: Engine::Document,
-};
-const TARGET_TXT: Target = Target {
-    label: "TXT",
-    ext: "txt",
-    engine: Engine::Document,
-};
-
-const TARGET_MP3: Target = Target {
-    label: "MP3",
-    ext: "mp3",
-    engine: Engine::Ffmpeg,
-};
-const TARGET_WAV: Target = Target {
-    label: "WAV",
-    ext: "wav",
-    engine: Engine::Ffmpeg,
-};
-const TARGET_FLAC: Target = Target {
-    label: "FLAC",
-    ext: "flac",
-    engine: Engine::Ffmpeg,
-};
-const TARGET_AAC: Target = Target {
-    label: "AAC",
-    ext: "aac",
-    engine: Engine::Ffmpeg,
-};
-const TARGET_OGG: Target = Target {
-    label: "OGG",
-    ext: "ogg",
-    engine: Engine::Ffmpeg,
-};
-
-const TARGET_MP4: Target = Target {
-    label: "MP4",
-    ext: "mp4",
-    engine: Engine::Ffmpeg,
-};
-const TARGET_WEBM: Target = Target {
-    label: "WEBM",
-    ext: "webm",
-    engine: Engine::Ffmpeg,
-};
-const TARGET_GIF: Target = Target {
-    label: "GIF",
-    ext: "gif",
-    engine: Engine::Ffmpeg,
-};
-
-const IMAGE_TARGETS: &[Target] = &[
-    TARGET_PNG,
-    TARGET_JPG,
-    TARGET_WEBP,
-    TARGET_TIFF,
-    TARGET_BMP,
-    TARGET_PDF,
-];
-
-/// Word-processing documents can reach every other word-processing format.
-const WORD_DOC_TARGETS: &[Target] = &[TARGET_PDF, TARGET_DOCX, TARGET_ODT, TARGET_RTF, TARGET_TXT];
-
-/// PDF renders to text and raster images. LibreOffice imports PDF as Draw: it
-/// can export to PNG/JPG (first page only) but not to Writer formats (DOCX/ODT).
-const TARGET_PDF_PNG: Target = Target {
-    label: "PNG",
-    ext: "png",
-    engine: Engine::Document,
-};
-const TARGET_PDF_JPG: Target = Target {
-    label: "JPG",
-    ext: "jpg",
-    engine: Engine::Document,
-};
-const PDF_TARGETS: &[Target] = &[TARGET_TXT, TARGET_PDF_PNG, TARGET_PDF_JPG];
-
-const AUDIO_TARGETS: &[Target] = &[TARGET_MP3, TARGET_WAV, TARGET_FLAC, TARGET_AAC, TARGET_OGG];
-
-/// Video can rewrap/transcode, export GIF, or extract the audio track.
-const VIDEO_TARGETS: &[Target] = &[TARGET_MP4, TARGET_WEBM, TARGET_GIF, TARGET_MP3];
-
-/// Formats that, like word documents, can convert into the word family.
-const SOURCE_PPT_EXTS: &[&str] = &["ppt", "pptx"];
-
-/// Whether `ext` is one of the word-processing source formats.
-fn is_word_doc_ext(ext: &str) -> bool {
-    matches!(ext, "docx" | "doc" | "odt" | "rtf" | "txt")
+/// Target format lists per source category, loaded from config.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SliceConfig {
+    pub image: Vec<String>,
+    pub document: Vec<String>,
+    pub pdf: Vec<String>,
+    pub presentation: Vec<String>,
+    pub audio: Vec<String>,
+    pub video: Vec<String>,
 }
 
-/// Returns the sensible conversion targets for `kind`.
-///
-/// The source's own format is excluded, so a PNG source offers JPG/WEBP/...
-/// rather than a no-op "convert PNG to PNG". Unknown sources yield no targets.
-pub fn targets_for(kind: &SourceKind) -> Vec<Target> {
-    let empty: &[Target] = &[];
-    let base: &[Target] = match kind.category {
-        Category::Image => IMAGE_TARGETS,
+impl Default for SliceConfig {
+    fn default() -> Self {
+        Self {
+            image: strings(&["png", "jpg", "webp", "tiff", "bmp", "pdf"]),
+            document: strings(&["pdf", "docx", "odt", "rtf", "txt"]),
+            // PDF renders to text and raster images. LibreOffice imports PDF as
+            // Draw and cannot export Writer formats, so DOCX/ODT are not offered.
+            pdf: strings(&["txt", "png", "jpg"]),
+            presentation: strings(&["pdf"]),
+            audio: strings(&["mp3", "wav", "flac", "aac", "ogg"]),
+            video: strings(&["mp4", "webm", "gif", "mp3"]),
+        }
+    }
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// Canonical target for an output extension, or `None` when unsupported.
+pub fn target_for_ext(ext: &str) -> Option<Target> {
+    let ext = ext.to_ascii_lowercase();
+    let engine = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "tiff" | "bmp" => Engine::Image,
+        "pdf" | "docx" | "doc" | "odt" | "rtf" | "txt" | "pptx" | "ppt" => Engine::Document,
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "mp4" | "webm" | "gif" => Engine::Ffmpeg,
+        _ => return None,
+    };
+    let label: &'static str = match ext.as_str() {
+        "png" => "PNG",
+        "jpg" | "jpeg" => "JPG",
+        "webp" => "WEBP",
+        "tiff" => "TIFF",
+        "bmp" => "BMP",
+        "pdf" => "PDF",
+        "docx" => "DOCX",
+        "doc" => "DOC",
+        "odt" => "ODT",
+        "rtf" => "RTF",
+        "txt" => "TXT",
+        "pptx" => "PPTX",
+        "ppt" => "PPT",
+        "mp3" => "MP3",
+        "wav" => "WAV",
+        "flac" => "FLAC",
+        "aac" => "AAC",
+        "ogg" => "OGG",
+        "mp4" => "MP4",
+        "webm" => "WEBM",
+        "gif" => "GIF",
+        _ => return None,
+    };
+    let ext: &'static str = match ext.as_str() {
+        "jpeg" => "jpg",
+        "png" => "png",
+        "jpg" => "jpg",
+        "webp" => "webp",
+        "tiff" => "tiff",
+        "bmp" => "bmp",
+        "pdf" => "pdf",
+        "docx" => "docx",
+        "doc" => "doc",
+        "odt" => "odt",
+        "rtf" => "rtf",
+        "txt" => "txt",
+        "pptx" => "pptx",
+        "ppt" => "ppt",
+        "mp3" => "mp3",
+        "wav" => "wav",
+        "flac" => "flac",
+        "aac" => "aac",
+        "ogg" => "ogg",
+        "mp4" => "mp4",
+        "webm" => "webm",
+        "gif" => "gif",
+        _ => return None,
+    };
+    Some(Target { label, ext, engine })
+}
+
+const SOURCE_PPT_EXTS: &[&str] = &["ppt", "pptx"];
+
+/// Target extensions configured for `kind`.
+fn configured_exts<'a>(kind: &SourceKind, slices: &'a SliceConfig) -> &'a [String] {
+    match kind.category {
+        Category::Image => &slices.image,
+        Category::Audio => &slices.audio,
+        Category::Video => &slices.video,
+        Category::Unknown => &[],
         Category::Document => {
             let ext = kind.ext.as_deref().unwrap_or_default();
             if ext == "pdf" {
-                PDF_TARGETS
+                &slices.pdf
             } else if SOURCE_PPT_EXTS.contains(&ext) {
-                // PPT -> PDF is reliable; the reverse is not offered.
-                &[TARGET_PDF]
-            } else if is_word_doc_ext(ext) {
-                WORD_DOC_TARGETS
+                &slices.presentation
             } else {
-                empty
+                &slices.document
             }
         }
-        Category::Audio => AUDIO_TARGETS,
-        Category::Video => VIDEO_TARGETS,
-        Category::Unknown => empty,
-    };
+    }
+}
 
+/// Returns the sensible conversion targets for `kind` using `slices`.
+///
+/// The source's own format is excluded, so a PNG source offers JPG/WEBP/...
+/// rather than a no-op "convert PNG to PNG". Unknown sources yield no targets.
+pub fn targets_for_with(kind: &SourceKind, slices: &SliceConfig) -> Vec<Target> {
     let source_ext = kind.ext.as_deref().unwrap_or_default();
-    base.iter()
-        .copied()
-        .filter(|t| !t.ext.eq_ignore_ascii_case(source_ext))
-        .collect()
+    let mut out: Vec<Target> = Vec::new();
+    for ext in configured_exts(kind, slices) {
+        let Some(target) = target_for_ext(ext) else {
+            continue;
+        };
+        if target.ext.eq_ignore_ascii_case(source_ext) {
+            continue;
+        }
+        if !out.iter().any(|t| t.ext == target.ext) {
+            out.push(target);
+        }
+    }
+    out
+}
+
+/// Returns targets using the default (built-in) slice lists.
+#[allow(dead_code)] // public helper for examples/tests; the app passes config
+pub fn targets_for(kind: &SourceKind) -> Vec<Target> {
+    targets_for_with(kind, &SliceConfig::default())
 }
 
 #[cfg(test)]
@@ -217,15 +192,12 @@ mod tests {
 
     #[test]
     fn source_format_is_not_offered_as_target() {
-        // png -> png is a no-op and must be dropped.
         assert!(!exts(&kind(Category::Image, "png")).contains(&"png"));
-        // docx -> docx likewise.
         assert!(!exts(&kind(Category::Document, "docx")).contains(&"docx"));
     }
 
     #[test]
     fn word_document_reaches_pdf_odt_rtf_txt() {
-        // docx -> docx is filtered (no-op), so it is absent here.
         let t = exts(&kind(Category::Document, "docx"));
         for e in ["pdf", "odt", "rtf", "txt"] {
             assert!(t.contains(&e), "docx should offer {e}, got {t:?}");
@@ -239,10 +211,7 @@ mod tests {
         for e in ["txt", "png", "jpg"] {
             assert!(t.contains(&e), "pdf should offer {e}, got {t:?}");
         }
-        assert!(
-            !t.contains(&"docx"),
-            "pdf -> docx is unsupported (no filter)"
-        );
+        assert!(!t.contains(&"docx"), "pdf -> docx is not offered");
         assert!(!t.contains(&"pptx"), "pdf -> pptx must not be offered");
     }
 
@@ -280,12 +249,51 @@ mod tests {
     }
 
     #[test]
-    fn every_target_has_matching_label_and_engine() {
-        for t in targets_for(&kind(Category::Image, "png")) {
-            assert!(!t.label.is_empty());
-            assert_eq!(t.ext.to_ascii_lowercase(), t.ext);
+    fn config_override_changes_wheel_targets() {
+        let slices = SliceConfig {
+            image: strings(&["webp"]),
+            ..SliceConfig::default()
+        };
+        let t: Vec<&str> = targets_for_with(&kind(Category::Image, "png"), &slices)
+            .iter()
+            .map(|t| t.ext)
+            .collect();
+        assert_eq!(t, vec!["webp"]);
+    }
+
+    #[test]
+    fn config_override_keeps_engine_mapping() {
+        let slices = SliceConfig {
+            image: strings(&["pdf"]),
+            ..SliceConfig::default()
+        };
+        let t = targets_for_with(&kind(Category::Image, "png"), &slices);
+        assert_eq!(t[0].engine, Engine::Document);
+    }
+
+    #[test]
+    fn target_for_ext_maps_engines() {
+        assert_eq!(target_for_ext("png").unwrap().engine, Engine::Image);
+        assert_eq!(target_for_ext("PDF").unwrap().engine, Engine::Document);
+        assert_eq!(target_for_ext("mp3").unwrap().engine, Engine::Ffmpeg);
+        assert_eq!(target_for_ext("jpeg").unwrap().ext, "jpg");
+        assert!(target_for_ext("zzz").is_none());
+    }
+
+    #[test]
+    fn every_default_target_is_resolvable() {
+        let slices = SliceConfig::default();
+        for list in [
+            &slices.image,
+            &slices.document,
+            &slices.pdf,
+            &slices.presentation,
+            &slices.audio,
+            &slices.video,
+        ] {
+            for ext in list {
+                assert!(target_for_ext(ext).is_some(), "unresolvable {ext}");
+            }
         }
-        // Every target carries an engine choice, none default.
-        assert_ne!(TARGET_PDF.engine, TARGET_PNG.engine);
     }
 }
