@@ -21,8 +21,14 @@ pub fn available() -> bool {
 }
 
 /// Builds FFmpeg args for `src` → `out`, overwriting any stale partial output.
+///
+/// `-hide_banner -loglevel error` keeps stderr to the decisive error lines
+/// instead of the multi-screen version/configuration banner.
 pub fn build_args(src: &Path, out: &Path) -> Vec<String> {
     vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
         "-y".to_string(),
         "-i".to_string(),
         src.to_string_lossy().into_owned(),
@@ -59,10 +65,25 @@ fn run(bin: &Path, args: &[String]) -> Result<(), ConvertError> {
     if !output.status.success() {
         return Err(ConvertError::Failed {
             engine: "FFmpeg",
-            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            message: friendly_error(&String::from_utf8_lossy(&output.stderr)),
         });
     }
     Ok(())
+}
+
+/// Turns FFmpeg's stderr into a short, user-facing reason.
+///
+/// Video without an audio track is the common failure (MP4 → MP3); FFmpeg
+/// reports it as "Output file does not contain any stream", which is opaque.
+fn friendly_error(stderr: &str) -> String {
+    let text = stderr.trim();
+    if text.contains("does not contain any stream") {
+        return "Sumber tidak punya stream yang cocok (mis. video tanpa audio)".to_string();
+    }
+    if text.is_empty() {
+        return "FFmpeg exited with an error".to_string();
+    }
+    text.to_string()
 }
 
 #[cfg(test)]
@@ -75,11 +96,24 @@ mod tests {
         assert_eq!(
             args,
             vec![
+                "-hide_banner".to_string(),
+                "-loglevel".to_string(),
+                "error".to_string(),
                 "-y".to_string(),
                 "-i".to_string(),
                 "song.mp4".to_string(),
                 "song_converted.mp3".to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn no_stream_failure_gets_friendly_message() {
+        let msg = friendly_error("[out#0/mp3] Output file does not contain any stream\nError opening output files: Invalid argument");
+        assert!(msg.contains("tidak punya stream"), "got: {msg}");
+        assert!(
+            !msg.contains("Invalid argument"),
+            "should not leak raw lines"
         );
     }
 }

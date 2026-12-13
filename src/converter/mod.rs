@@ -87,18 +87,24 @@ pub fn engine_availability() -> targets::EngineAvailability {
 pub fn convert(source: &Path, target: &Target) -> Result<PathBuf, ConvertError> {
     let source = exec::absolute(source);
     let out = output::output_path(&source, target.ext);
-    match target.engine {
-        Engine::Image => image::convert(&source, &out)?,
-        Engine::Ffmpeg => media::convert(&source, &out)?,
+    let result = match target.engine {
+        Engine::Image => image::convert(&source, &out),
+        Engine::Ffmpeg => media::convert(&source, &out),
         Engine::Document => {
             if document::is_pdf(&source) && target.ext.eq_ignore_ascii_case("txt") {
-                document::extract_pdf_text(&source, &out)?;
+                document::extract_pdf_text(&source, &out)
             } else if powerpoint::handles(&source) {
-                powerpoint::convert(&source, &out, target.ext)?;
+                powerpoint::convert(&source, &out, target.ext)
             } else {
-                word::convert(&source, &out, target.ext)?;
+                word::convert(&source, &out, target.ext)
             }
         }
+    };
+    if let Err(e) = result {
+        // Engines can leave a zero-byte or partial file behind; remove it so a
+        // retry reuses the clean name instead of piling up `(n)` suffixes.
+        let _ = std::fs::remove_file(&out);
+        return Err(e);
     }
     Ok(out)
 }
