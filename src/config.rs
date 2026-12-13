@@ -11,15 +11,12 @@ use std::path::PathBuf;
 pub struct Config {
     /// Hold duration (ms) before the wheel appears. PRD F1 default: 150.
     pub trigger_hold_ms: u64,
-    /// Show the converted folder after a successful conversion.
-    pub reveal_output: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             trigger_hold_ms: 150,
-            reveal_output: false,
         }
     }
 }
@@ -60,19 +57,16 @@ mod tests {
     fn defaults_match_prd() {
         let c = Config::default();
         assert_eq!(c.trigger_hold_ms, 150);
-        assert!(!c.reveal_output);
     }
 
     #[test]
     fn ron_roundtrip_preserves_fields() {
         let c = Config {
             trigger_hold_ms: 250,
-            reveal_output: true,
         };
         let text = ron::to_string(&c).expect("serialize");
         let back: Config = ron::from_str(&text).expect("deserialize");
         assert_eq!(back.trigger_hold_ms, 250);
-        assert!(back.reveal_output);
     }
 
     #[test]

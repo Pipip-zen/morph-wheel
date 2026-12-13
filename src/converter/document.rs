@@ -189,4 +189,55 @@ mod tests {
         let p = produced_path(Path::new("C:/docs/report.docx"), Path::new("C:/out"), "pdf");
         assert_eq!(p, Path::new("C:/out/report.pdf"));
     }
+
+    /// Builds a minimal valid one-page PDF with a text layer ("Hello Morph").
+    fn minimal_pdf() -> Vec<u8> {
+        let content = "BT /F1 18 Tf 20 100 Td (Hello Morph) Tj ET";
+        let objs = vec![
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_string(),
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
+             /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+                .to_string(),
+            format!(
+                "4 0 obj\n<< /Length {} >>\nstream\n{}\nendstream\nendobj\n",
+                content.len(),
+                content
+            ),
+            "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_string(),
+        ];
+
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for obj in &objs {
+            offsets.push(pdf.len());
+            pdf.push_str(obj);
+        }
+        let xref_pos = pdf.len();
+        pdf.push_str(&format!("xref\n0 {}\n", objs.len() + 1));
+        pdf.push_str("0000000000 65535 f \n");
+        for off in &offsets {
+            pdf.push_str(&format!("{off:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF",
+            objs.len() + 1,
+            xref_pos
+        ));
+        pdf.into_bytes()
+    }
+
+    #[test]
+    fn pdf_to_text_extracts_real_text() {
+        let dir = std::env::temp_dir().join("morph_pdf_to_text_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let src = dir.join("in.pdf");
+        let out = dir.join("out.txt");
+        std::fs::write(&src, minimal_pdf()).unwrap();
+
+        pdf_to_text(&src, &out).expect("extract");
+        let text = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains("Hello Morph"), "extracted text: {text:?}");
+    }
 }
