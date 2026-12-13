@@ -90,13 +90,7 @@ pub fn convert(src: &Path, out: &Path, ext: &str) -> Result<(), ConvertError> {
 
     let mut args = build_args(src, &out_dir, ext);
     args.insert(0, user_profile_arg());
-    match spawn(&soffice_binary(), &args) {
-        Err(ConvertError::ToolMissing { .. }) => {
-            let bin = super::tools::ensure_soffice()?;
-            spawn(&bin, &args)?;
-        }
-        other => other?,
-    }
+    spawn(&soffice_binary(), &args)?;
 
     // LibreOffice writes `{src_stem}.{ext}` into `--outdir`; move it to `out`.
     let produced = produced_path(src, &out_dir, ext);
@@ -123,7 +117,7 @@ fn spawn(bin: &Path, args: &[String]) -> Result<(), ConvertError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(ConvertError::ToolMissing {
                 tool: "LibreOffice (soffice)",
-                hint: "Install LibreOffice or let Morph download it automatically.",
+                hint: "Install LibreOffice and put it on PATH or next to Morph (tools/).",
             });
         }
         Err(e) => return Err(ConvertError::Io(e)),

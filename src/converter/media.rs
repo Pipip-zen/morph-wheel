@@ -28,15 +28,7 @@ pub fn build_args(src: &Path, out: &Path) -> Vec<String> {
 /// Transcodes `src` into `out` using FFmpeg.
 pub fn convert(src: &Path, out: &Path) -> Result<(), ConvertError> {
     let args = build_args(src, out);
-
-    match run(&ffmpeg_binary(), &args) {
-        // Not installed: provision it on demand, then retry once.
-        Err(ConvertError::ToolMissing { .. }) => {
-            let bin = super::tools::ensure_ffmpeg()?;
-            run(&bin, &args)?;
-        }
-        other => other?,
-    }
+    run(&ffmpeg_binary(), &args)?;
 
     if !out.exists() {
         return Err(ConvertError::Failed {
@@ -54,7 +46,7 @@ fn run(bin: &Path, args: &[String]) -> Result<(), ConvertError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(ConvertError::ToolMissing {
                 tool: "FFmpeg",
-                hint: "Install FFmpeg or let Morph download it automatically.",
+                hint: "Install FFmpeg and put it on PATH or next to Morph (tools/ffmpeg.exe).",
             });
         }
         Err(e) => return Err(ConvertError::Io(e)),
