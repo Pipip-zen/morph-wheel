@@ -12,7 +12,7 @@ Hold mouse → aim → release → file ter-convert
 - Wheel kontekstual: slice mengikuti kategori file sumber (image, document, PDF, audio, video)
 - Sumber file dari clipboard (copy file → gesture → hasil)
 - Deteksi tipe via magic bytes; file tak dikenal menampilkan pesan, bukan wheel
-- Konversi image pure-Rust (`image`), media via FFmpeg, dokumen via Microsoft Word (COM)
+- Konversi image pure-Rust (`image`), media via FFmpeg, dokumen via Microsoft Word, presentasi via Microsoft PowerPoint (COM)
 - Output di folder yang sama dengan file sumber, nama `{stem}_converted.{ext}`, anti-overwrite `(n)`
 - Feedback status di hub + toast error/sukses
 - Config `config.ron` di samping executable
@@ -20,7 +20,7 @@ Hold mouse → aim → release → file ter-convert
 
 ## Status
 
-MVP berjalan. Lihat [TASK.md](TASK.md) untuk task board dan progres. Verifikasi live media butuh FFmpeg; konversi dokumen butuh Microsoft Word terpasang.
+MVP berjalan. Lihat [TASK.md](TASK.md) untuk task board dan progres. Konversi media butuh FFmpeg; konversi dokumen/presentasi butuh Microsoft Office (Word/PowerPoint) terpasang.
 
 ## Build
 
@@ -39,9 +39,10 @@ Morph tidak mengunduh apa pun saat runtime. Pasang tool yang dibutuhkan, lalu ta
 | Tool | Dipakai untuk | Contoh lokasi |
 |---|---|---|
 | `ffmpeg.exe` | audio/video (MP3, WAV, FLAC, AAC, OGG, MP4, WEBM, GIF) | `tools/ffmpeg.exe` |
-| Microsoft Word (Office) | dokumen (DOCX, ODT, RTF, TXT → PDF/DOCX/ODT/RTF/TXT) | install Office; dideteksi via registry/PATH |
+| Microsoft Word (Office) | dokumen (DOCX/ODT/RTF/TXT → PDF/DOCX/ODT/RTF/TXT) | install Office; dideteksi via registry/PATH |
+| Microsoft PowerPoint (Office) | presentasi (PPT/PPTX → PDF) | install Office; dideteksi via registry/PATH |
 
-Word tidak bisa dibundel — pasang Microsoft Office di mesin. PDF → TXT tidak butuh tool apa pun (pure Rust).
+Office tidak bisa dibundel — pasang Microsoft Office di mesin. PDF → TXT tidak butuh tool apa pun (pure Rust).
 
 Verifikasi unduhan manual FFmpeg dengan SHA-256 sebelum dipakai:
 
@@ -84,8 +85,8 @@ File `config.ron` dibuat otomatis di samping executable saat pertama jalan. Cont
 
 - `trigger_button`: `Middle`, `Left`, atau `Right`.
 - Format sumber sendiri otomatis tidak ditawarkan (tidak ada PNG→PNG).
-- `pdf` hanya menawarkan TXT: Word tidak bisa membuka PDF, jadi teks diekstrak pure Rust. Word-only mode tidak melakukan `image→PDF` maupun `pdf→PNG/JPG`.
-- Presentasi (PPTX/PPT) tidak ditawarkan: butuh Microsoft PowerPoint, belum didukung.
+- `pdf` hanya menawarkan TXT: Word tidak bisa membuka PDF, jadi teks diekstrak pure Rust. Mode Office tidak melakukan `image→PDF` maupun `pdf→PNG/JPG`.
+- Presentasi (PPTX/PPT) hanya menawarkan PDF lewat Microsoft PowerPoint; slice disembunyikan bila PowerPoint tidak terpasang.
 - Perubahan config dibaca saat startup (belum hot-reload).
 
 ## Struktur Project
@@ -99,7 +100,7 @@ src/
   wheel/           render + hit detection radial wheel
   clipboard.rs     baca + validasi path file dari clipboard
   detect.rs        magic bytes → kategori file
-  converter/       dispatcher, image, media, word, document, targets, output, tools
+  converter/       dispatcher, image, media, word, powerpoint, document, targets, output, tools, exec
   feedback.rs      toast status
 ```
 
