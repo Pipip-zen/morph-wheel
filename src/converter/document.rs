@@ -36,6 +36,21 @@ fn soffice_binary() -> PathBuf {
     PathBuf::from("soffice")
 }
 
+/// Whether LibreOffice can be found via `MORPH_SOFFICE`, a portable bundle, a
+/// known install path, or `PATH`.
+pub fn available() -> bool {
+    if std::env::var_os("MORPH_SOFFICE").is_some() {
+        return true;
+    }
+    if super::tools::locate("soffice.exe").is_some() {
+        return true;
+    }
+    if SOFFICE_CANDIDATES.iter().any(|p| Path::new(p).exists()) {
+        return true;
+    }
+    super::tools::on_path("soffice.exe")
+}
+
 /// A per-conversion LibreOffice user profile dir, so running instances don't
 /// lock the default profile and break headless conversion.
 fn user_profile_arg() -> String {

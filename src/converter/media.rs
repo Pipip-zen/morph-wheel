@@ -15,6 +15,11 @@ fn ffmpeg_binary() -> PathBuf {
     super::tools::locate("ffmpeg.exe").unwrap_or_else(|| PathBuf::from("ffmpeg"))
 }
 
+/// Whether FFmpeg can be found next to the app, in the tools dir, or on `PATH`.
+pub fn available() -> bool {
+    super::tools::locate("ffmpeg.exe").is_some() || super::tools::on_path("ffmpeg.exe")
+}
+
 /// Builds FFmpeg args for `src` → `out`, overwriting any stale partial output.
 pub fn build_args(src: &Path, out: &Path) -> Vec<String> {
     vec![

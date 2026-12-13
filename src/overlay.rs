@@ -12,7 +12,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eframe::egui;
 
-use crate::converter::targets::{SliceConfig, Target};
+use crate::converter::targets::{EngineAvailability, SliceConfig, Target};
 use crate::converter::JobStatus;
 use crate::feedback::Toast;
 use crate::input_hook::HookEvent;
@@ -38,13 +38,20 @@ pub struct OverlayApp {
     source_path: Option<PathBuf>,
     targets: Vec<Target>,
     slices: SliceConfig,
+    /// External engines available on this machine; targets needing a missing
+    /// tool are hidden so the wheel only offers conversions that can run.
+    avail: EngineAvailability,
     /// Message shown in the hub when the clipboard has no usable source.
     source_error: Option<String>,
     toast: Toast,
 }
 
 impl OverlayApp {
-    pub fn new(rx: Receiver<HookEvent>, config: crate::config::Config) -> Self {
+    pub fn new(
+        rx: Receiver<HookEvent>,
+        config: crate::config::Config,
+        avail: EngineAvailability,
+    ) -> Self {
         let (status_tx, status_rx) = channel();
         Self {
             rx,
@@ -60,6 +67,7 @@ impl OverlayApp {
             source_path: None,
             targets: Vec::new(),
             slices: config.slices,
+            avail,
             source_error: None,
             toast: Toast::default(),
         }
@@ -95,6 +103,7 @@ impl OverlayApp {
                 }
                 HookEvent::Cancel => {
                     if self.wheel_up || self.toast.active() {
+                        eprintln!("event: cancel");
                         self.wheel_up = false;
                         if !self.processing {
                             self.park(ctx);
@@ -115,14 +124,23 @@ impl OverlayApp {
             Ok(path) => {
                 self.targets = match crate::detect::detect_file(&path) {
                     Ok(kind) => {
-                        let targets =
-                            crate::converter::targets::targets_for_with(&kind, &self.slices);
-                        let labels: Vec<&str> = targets.iter().map(|t| t.label).collect();
+                        let all = crate::converter::targets::targets_for_with(&kind, &self.slices);
+                        let avail = crate::converter::targets::retain_available(
+                            &kind,
+                            all.clone(),
+                            self.avail,
+                        );
+                        let labels: Vec<&str> = avail.iter().map(|t| t.label).collect();
                         eprintln!(
                             "detect: {:?} ext={:?} targets={labels:?}",
                             kind.category, kind.ext
                         );
-                        targets
+                        if avail.is_empty() && !all.is_empty() {
+                            eprintln!("detect: all targets need a missing tool");
+                            self.source_error =
+                                Some(unavailable_message(kind.category).to_string());
+                        }
+                        avail
                     }
                     Err(e) => {
                         eprintln!("detect: error ({e})");
@@ -178,6 +196,7 @@ impl OverlayApp {
             active.and_then(|i| self.targets.get(i as usize).copied()),
             self.source_path.clone(),
         ) else {
+            eprintln!("confirm: no target selected");
             self.park(ctx);
             return;
         };
@@ -286,11 +305,16 @@ impl eframe::App for OverlayApp {
                 }
 
                 if self.targets.is_empty() {
-                    // Unknown / unsupported source: no wheel, just a message.
+                    // Unknown / unsupported source, or every target needs a tool
+                    // that is not installed.
+                    let msg = self
+                        .source_error
+                        .as_deref()
+                        .unwrap_or("Format tidak dikenali");
                     ui.painter().text(
                         center,
                         egui::Align2::CENTER_CENTER,
-                        "Format tidak dikenali",
+                        msg,
                         egui::FontId::proportional(16.0),
                         crate::wheel::render::CENTER_TEXT,
                     );
@@ -333,6 +357,15 @@ impl eframe::App for OverlayApp {
     }
 }
 
+/// Message shown when a source's targets all need a tool that is missing.
+fn unavailable_message(category: crate::detect::Category) -> &'static str {
+    use crate::detect::Category;
+    match category {
+        Category::Audio | Category::Video => "Butuh FFmpeg untuk konversi ini",
+        _ => "Butuh LibreOffice untuk konversi ini",
+    }
+}
+
 /// User-facing hub message for a clipboard failure.
 pub fn clipboard_message(e: &crate::clipboard::ClipboardError) -> &'static str {
     use crate::clipboard::ClipboardError;
@@ -370,11 +403,15 @@ pub fn window_options() -> eframe::NativeOptions {
     }
 }
 
-pub fn run(rx: Receiver<HookEvent>, config: crate::config::Config) -> eframe::Result {
+pub fn run(
+    rx: Receiver<HookEvent>,
+    config: crate::config::Config,
+    avail: EngineAvailability,
+) -> eframe::Result {
     eframe::run_native(
         "morph-overlay",
         window_options(),
-        Box::new(move |_cc| Ok(Box::new(OverlayApp::new(rx, config)))),
+        Box::new(move |_cc| Ok(Box::new(OverlayApp::new(rx, config, avail)))),
     )
 }
 

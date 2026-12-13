@@ -18,5 +18,10 @@ fn main() -> eframe::Result {
     let (tx, rx) = channel();
     let hold = std::time::Duration::from_millis(cfg.trigger_hold_ms);
     input_hook::spawn_hook(tx, hold, cfg.trigger_button);
-    overlay::run(rx, cfg)
+    let avail = converter::engine_availability();
+    eprintln!(
+        "tools: ffmpeg={} libreoffice={}",
+        avail.ffmpeg, avail.document
+    );
+    overlay::run(rx, cfg, avail)
 }

@@ -49,6 +49,26 @@ pub fn locate(name: &str) -> Option<PathBuf> {
     find_file(&tools_dir(), name, 8)
 }
 
+/// Whether a tool named `name` exists in a directory on `PATH`.
+pub fn on_path(name: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| path_has(&dir, name))
+}
+
+/// True when `dir` contains `name`, trying a `.exe` suffix when `name` has no
+/// extension (Windows `PATH` entries list the bare tool name).
+fn path_has(dir: &Path, name: &str) -> bool {
+    if dir.join(name).is_file() {
+        return true;
+    }
+    if Path::new(name).extension().is_none() {
+        return dir.join(format!("{name}.exe")).is_file();
+    }
+    false
+}
+
 /// Depth-limited recursive search for a file name under `dir`.
 fn find_file(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     if depth == 0 {
@@ -102,5 +122,22 @@ mod tests {
     fn tools_dir_is_under_localappdata() {
         let d = tools_dir();
         assert!(d.ends_with(Path::new("morph").join("tools")));
+    }
+
+    #[test]
+    fn path_has_matches_exe_and_bare_name() {
+        let dir = std::env::temp_dir().join("morph_tools_path_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ffmpeg.exe"), b"x").unwrap();
+
+        let exe = path_has(&dir, "ffmpeg.exe");
+        let bare = path_has(&dir, "ffmpeg");
+        let missing = path_has(&dir, "absent.exe");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(exe);
+        assert!(bare, "bare name should resolve to `ffmpeg.exe`");
+        assert!(!missing);
     }
 }

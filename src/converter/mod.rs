@@ -66,6 +66,15 @@ pub enum JobStatus {
     },
 }
 
+/// Detects which external engines are installed on this machine.
+pub fn engine_availability() -> targets::EngineAvailability {
+    targets::EngineAvailability {
+        image: true,
+        ffmpeg: media::available(),
+        document: document::available(),
+    }
+}
+
 /// Converts `source` to `target`, choosing the engine from `target.engine`.
 ///
 /// Image→PDF targets carry `Engine::Document` (handled by LibreOffice), so the

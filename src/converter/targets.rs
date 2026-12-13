@@ -120,6 +120,14 @@ pub fn target_for_ext(ext: &str) -> Option<Target> {
 
 const SOURCE_PPT_EXTS: &[&str] = &["ppt", "pptx"];
 
+/// Whether the clipboard source is a PDF.
+fn is_pdf_source(kind: &SourceKind) -> bool {
+    kind.ext
+        .as_deref()
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false)
+}
+
 /// Target extensions configured for `kind`.
 fn configured_exts<'a>(kind: &SourceKind, slices: &'a SliceConfig) -> &'a [String] {
     match kind.category {
@@ -148,9 +156,14 @@ pub fn targets_for_with(kind: &SourceKind, slices: &SliceConfig) -> Vec<Target> 
     let source_ext = kind.ext.as_deref().unwrap_or_default();
     let mut out: Vec<Target> = Vec::new();
     for ext in configured_exts(kind, slices) {
-        let Some(target) = target_for_ext(ext) else {
+        let Some(mut target) = target_for_ext(ext) else {
             continue;
         };
+        // Rendering a PDF page to a raster is LibreOffice's job, not the pure
+        // Rust image engine, so those targets must carry the Document engine.
+        if target.engine == Engine::Image && is_pdf_source(kind) {
+            target.engine = Engine::Document;
+        }
         if target.ext.eq_ignore_ascii_case(source_ext) {
             continue;
         }
@@ -159,6 +172,65 @@ pub fn targets_for_with(kind: &SourceKind, slices: &SliceConfig) -> Vec<Target> 
         }
     }
     out
+}
+
+/// Which external engines are currently installed. The image engine is pure
+/// Rust and always available; the others depend on the user's machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineAvailability {
+    pub image: bool,
+    pub ffmpeg: bool,
+    pub document: bool,
+}
+
+impl EngineAvailability {
+    /// Everything available (used by tests and as a permissive default).
+    pub fn all() -> Self {
+        Self {
+            image: true,
+            ffmpeg: true,
+            document: true,
+        }
+    }
+
+    /// Whether `engine` can run.
+    pub fn has(&self, engine: Engine) -> bool {
+        match engine {
+            Engine::Image => self.image,
+            Engine::Ffmpeg => self.ffmpeg,
+            Engine::Document => self.document,
+        }
+    }
+}
+
+impl Default for EngineAvailability {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+/// PDF → TXT is extracted in pure Rust, so it never needs LibreOffice even
+/// though its target carries the `Document` engine.
+fn is_pdf_text_extraction(kind: &SourceKind, target: &Target) -> bool {
+    target.ext.eq_ignore_ascii_case("txt")
+        && kind
+            .ext
+            .as_deref()
+            .map(|e| e.eq_ignore_ascii_case("pdf"))
+            .unwrap_or(false)
+}
+
+/// Drops targets whose engine is missing on this machine, keeping the wheel to
+/// conversions that can actually run. PDF → TXT stays because it is pure Rust.
+pub fn retain_available(
+    kind: &SourceKind,
+    targets: Vec<Target>,
+    avail: EngineAvailability,
+) -> Vec<Target> {
+    targets
+        .into_iter()
+        .filter(|t| is_pdf_text_extraction(kind, t) || avail.has(t.engine))
+        .collect()
 }
 
 /// Returns targets using the default (built-in) slice lists.
@@ -278,6 +350,80 @@ mod tests {
         assert_eq!(target_for_ext("mp3").unwrap().engine, Engine::Ffmpeg);
         assert_eq!(target_for_ext("jpeg").unwrap().ext, "jpg");
         assert!(target_for_ext("zzz").is_none());
+    }
+
+    #[test]
+    fn retain_available_drops_ffmpeg_targets_when_missing() {
+        let k = kind(Category::Audio, "mp3");
+        let all = targets_for_with(&k, &SliceConfig::default());
+        let avail = EngineAvailability {
+            image: true,
+            ffmpeg: false,
+            document: true,
+        };
+        assert!(retain_available(&k, all, avail).is_empty());
+    }
+
+    #[test]
+    fn retain_available_keeps_pure_image_targets() {
+        let k = kind(Category::Image, "png");
+        let all = targets_for_with(&k, &SliceConfig::default());
+        let avail = EngineAvailability {
+            image: true,
+            ffmpeg: false,
+            document: false,
+        };
+        let kept = retain_available(&k, all, avail);
+        assert!(kept.iter().all(|t| t.engine == Engine::Image));
+        assert!(kept.iter().any(|t| t.ext == "jpg"));
+        assert!(
+            !kept.iter().any(|t| t.ext == "pdf"),
+            "image->pdf needs LibreOffice"
+        );
+    }
+
+    #[test]
+    fn pdf_text_extraction_survives_without_libreoffice() {
+        let k = kind(Category::Document, "pdf");
+        let all = targets_for_with(&k, &SliceConfig::default());
+        let avail = EngineAvailability {
+            image: true,
+            ffmpeg: true,
+            document: false,
+        };
+        let exts: Vec<&str> = retain_available(&k, all, avail)
+            .iter()
+            .map(|t| t.ext)
+            .collect();
+        assert!(exts.contains(&"txt"), "pdf->txt is pure Rust, got {exts:?}");
+        assert!(!exts.contains(&"png"), "pdf->png needs LibreOffice");
+    }
+
+    #[test]
+    fn retain_available_keeps_all_when_tools_present() {
+        let k = kind(Category::Document, "docx");
+        let all = targets_for_with(&k, &SliceConfig::default());
+        let n = all.len();
+        assert_eq!(
+            retain_available(&k, all, EngineAvailability::all()).len(),
+            n
+        );
+    }
+
+    #[test]
+    fn pdf_raster_targets_use_document_engine() {
+        let k = kind(Category::Document, "pdf");
+        let t = targets_for_with(&k, &SliceConfig::default());
+        for ext in ["png", "jpg"] {
+            let target = t.iter().find(|x| x.ext == ext).expect("target present");
+            assert_eq!(
+                target.engine,
+                Engine::Document,
+                "pdf->{ext} renders via LibreOffice"
+            );
+        }
+        let txt = t.iter().find(|x| x.ext == "txt").expect("txt present");
+        assert_eq!(txt.engine, Engine::Document);
     }
 
     #[test]
